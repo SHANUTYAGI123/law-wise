@@ -121,7 +121,7 @@ export default function AdminDashboard({ API_URL }) {
   // Metrics calculations
   const totalVolume = bookings
     .filter(b => b.paymentStatus === 'paid' || b.paymentStatus === 'refunded')
-    .reduce((sum, b) => sum + (b.lawyerId?.consultationFee || 500), 0);
+    .reduce((sum, b) => sum + (b.lawyerId?.consultationFee || 1000), 0);
 
   const pendingApprovals = lawyers.filter(d => !d.isApproved);
   const activeBookings = bookings.filter(b => b.status === 'accepted');

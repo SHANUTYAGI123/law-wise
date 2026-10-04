@@ -1,22 +1,13 @@
 const express = require('express');
 const router = express.Router();
-const jwt = require('jsonwebtoken');
-const bcrypt = require('bcryptjs');
-const User = require('../models/User');
+const { supabase, getAuthClient, mapProfile } = require('../lib/supabase');
 const { protect } = require('../middleware/auth');
-const { uploadImage } = require('../services/cloudinaryService');
+const { uploadFile } = require('../services/storageService');
 const emailService = require('../services/emailService');
-
-// Helper to generate JWT token
-const generateToken = (id, role) => {
-  return jwt.sign({ id, role }, process.env.JWT_SECRET || 'super_secret_key_lawwise_123!@#', {
-    expiresIn: '30d'
-  });
-};
 
 /**
  * @route   POST /api/auth/register
- * @desc    Register a new user (client or lawyer or admin)
+ * @desc    Register a new user (client, lawyer, or admin) via Supabase
  * @access  Public
  */
 router.post('/register', async (req, res) => {
@@ -44,114 +35,167 @@ router.post('/register', async (req, res) => {
       }
     }
 
-    // Check if user exists
-    const userExists = await User.findOne({ email });
-    if (userExists) {
-      return res.status(400).json({ message: 'User already exists' });
-    }
-
-    // Hash password
-    const salt = await bcrypt.genSalt(10);
-    const passwordHash = await bcrypt.hash(password, salt);
-
-    // Build user record
-    const userFields = {
-      name,
-      email,
-      password: passwordHash,
-      role: role || 'client',
-      languages: languages || ['English']
-    };
-
-    // If role is lawyer, populate lawyer-specific fields
     if (role === 'lawyer') {
       if (!practiceArea || !barNumber || !experience || !consultationFee) {
         return res.status(400).json({ 
           message: 'All lawyer verification details (practiceArea, license number, experience, and fee) are required.' 
         });
       }
-      userFields.practiceArea = practiceArea;
-      userFields.barNumber = barNumber;
-      userFields.experience = Number(experience);
-      userFields.consultationFee = Number(consultationFee);
-      userFields.isApproved = false; // Must be approved by admin
     }
 
-    const user = await User.create(userFields);
+    const assignedRole = role || 'client';
+    const isApproved = assignedRole === 'lawyer' ? false : true;
 
-    if (user) {
-      // Send signup notification email (non-blocking)
-      emailService.sendSignupNotification(user.email, user.name, user.role).catch(err => {
-        console.error('Error triggering signup notification email:', err.message);
+    // 1. Create User in Supabase Auth via admin API (auto-confirms email)
+    const { data: authData, error: authError } = await supabase.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+      user_metadata: {
+        name: name || '',
+        role: assignedRole,
+        practiceArea: practiceArea || null,
+        barNumber: barNumber || null,
+        experience: experience ? Number(experience) : null,
+        consultationFee: consultationFee ? Number(consultationFee) : 1000,
+        isApproved
+      }
+    });
+
+    if (authError) {
+      if (authError.message && authError.message.toLowerCase().includes('already registered')) {
+        return res.status(400).json({ message: 'User already exists' });
+      }
+      return res.status(400).json({ message: authError.message });
+    }
+
+    const userId = authData.user.id;
+
+    // 2. Ensure profile row exists in public.profiles table
+    const profilePayload = {
+      id: userId,
+      name: name || '',
+      role: assignedRole,
+      languages: Array.isArray(languages) ? languages : ['English'],
+      profile_pic: '',
+      practice_area: assignedRole === 'lawyer' ? practiceArea : null,
+      bar_number: assignedRole === 'lawyer' ? barNumber : null,
+      experience: assignedRole === 'lawyer' ? Number(experience) : null,
+      consultation_fee: assignedRole === 'lawyer' ? Number(consultationFee) : 1000,
+      is_approved: isApproved,
+      rating: 5.0,
+      earnings: 0
+    };
+
+    const { error: profileError } = await supabase
+      .from('profiles')
+      .upsert(profilePayload);
+
+    if (profileError) {
+      console.error('Error inserting profile in Supabase:', profileError.message);
+    }
+
+    // 3. Issue Native Supabase Session Token
+    let token = '';
+    try {
+      const { data: sessionData } = await getAuthClient().auth.signInWithPassword({
+        email,
+        password
       });
+      token = sessionData?.session?.access_token || '';
+    } catch (signErr) {
+      console.warn('Auto sign-in token generation notice:', signErr.message);
+    }
 
-      // If registered user is a lawyer, notify all admins for approval (non-blocking)
-      if (user.role === 'lawyer') {
-        User.find({ role: 'admin' }).then(admins => {
+    // 4. Send non-blocking notification emails
+    emailService.sendSignupNotification(email, name, assignedRole).catch(err => {
+      console.error('Error triggering signup notification email:', err.message);
+    });
+
+    if (assignedRole === 'lawyer') {
+      supabase.from('profiles').select('id, name').eq('role', 'admin').then(({ data: admins }) => {
+        if (admins && admins.length > 0) {
           admins.forEach(admin => {
             emailService.sendLawyerPendingApprovalNotification(
-              admin.email,
-              admin.name,
-              user.name,
-              user.practiceArea,
-              user.barNumber
+              email,
+              admin.name || 'Administrator',
+              name,
+              practiceArea,
+              barNumber
             ).catch(err => {
-              console.error(`Error notifying admin ${admin.email} about lawyer approval:`, err.message);
+              console.error(`Error notifying admin about lawyer approval:`, err.message);
             });
           });
-        }).catch(err => {
-          console.error('Error querying admins for lawyer approval notification:', err.message);
-        });
-      }
-
-      res.status(201).json({
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        isApproved: user.isApproved,
-        token: generateToken(user._id, user.role)
+        }
+      }).catch(err => {
+        console.error('Error querying admins for approval alert:', err.message);
       });
-    } else {
-      res.status(400).json({ message: 'Invalid user data' });
     }
+
+    res.status(201).json({
+      _id: userId,
+      id: userId,
+      name,
+      email,
+      role: assignedRole,
+      isApproved,
+      token
+    });
   } catch (error) {
     console.error('Registration error:', error.message);
-    res.status(500).json({ message: 'Server error during registration' });
+    res.status(500).json({ message: 'Server error during registration: ' + error.message });
   }
 });
 
 /**
  * @route   POST /api/auth/login
- * @desc    Authenticate user & get token
+ * @desc    Authenticate user & get token using Supabase Auth
  * @access  Public
  */
 router.post('/login', async (req, res) => {
   const { email, password } = req.body;
 
   try {
-    const user = await User.findOne({ email });
+    const { data, error } = await getAuthClient().auth.signInWithPassword({
+      email,
+      password
+    });
 
-    if (user && (await bcrypt.compare(password, user.password))) {
-      // Send login notification email (non-blocking)
-      emailService.sendLoginNotification(user.email, user.name, user.role).catch(err => {
-        console.error('Error triggering login notification email:', err.message);
-      });
-
-      res.json({
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        isApproved: user.isApproved,
-        token: generateToken(user._id, user.role)
-      });
-    } else {
-      res.status(401).json({ message: 'Invalid email or password' });
+    if (error || !data?.user) {
+      return res.status(401).json({ message: error?.message || 'Invalid email or password' });
     }
+
+    const userId = data.user.id;
+
+    // Fetch user profile from public.profiles
+    const { data: profile, error: profileErr } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', userId)
+      .single();
+
+    const role = profile?.role || data.user.user_metadata?.role || 'client';
+    const name = profile?.name || data.user.user_metadata?.name || '';
+    const isApproved = profile?.is_approved !== undefined ? profile.is_approved : true;
+    const token = data.session?.access_token || '';
+
+    // Send login alert (non-blocking)
+    emailService.sendLoginNotification(email, name, role).catch(err => {
+      console.error('Error sending login notification email:', err.message);
+    });
+
+    res.json({
+      _id: userId,
+      id: userId,
+      name,
+      email,
+      role,
+      isApproved,
+      token
+    });
   } catch (error) {
     console.error('Login error:', error.message);
-    res.status(500).json({ message: 'Server error during login' });
+    res.status(500).json({ message: 'Server error during login: ' + error.message });
   }
 });
 
@@ -162,8 +206,7 @@ router.post('/login', async (req, res) => {
  */
 router.get('/me', protect, async (req, res) => {
   try {
-    const user = await User.findById(req.user._id).select('-password');
-    res.json(user);
+    res.json(req.user);
   } catch (error) {
     console.error('Fetch profile error:', error.message);
     res.status(500).json({ message: 'Server error fetching user profile' });
@@ -179,49 +222,49 @@ router.put('/profile', protect, async (req, res) => {
   const { name, email, languages, practiceArea, experience, consultationFee, profilePic } = req.body;
 
   try {
-    const user = await User.findById(req.user._id);
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
+    const updates = {};
+    if (name) updates.name = name;
+    if (languages) {
+      updates.languages = Array.isArray(languages)
+        ? languages
+        : languages.split(',').map(l => l.trim()).filter(Boolean);
     }
 
-    // Update common fields
-    if (name) user.name = name;
-    if (email) {
-      const emailExists = await User.findOne({ email, _id: { $ne: req.user._id } });
-      if (emailExists) {
-        return res.status(400).json({ message: 'Email is already in use' });
-      }
-      user.email = email;
-    }
-    if (languages) {
-      if (Array.isArray(languages)) {
-        user.languages = languages;
-      } else if (typeof languages === 'string') {
-        user.languages = languages.split(',').map(l => l.trim()).filter(Boolean);
-      }
-    }
-    
-    // Cloudinary profile pic upload handling
+    // Supabase Storage profile pic upload handling
     if (profilePic !== undefined) {
       if (profilePic.startsWith('data:image')) {
-        const secureUrl = await uploadImage(profilePic, 'lawwise_profiles');
-        user.profilePic = secureUrl;
+        const publicUrl = await uploadFile(profilePic, 'profiles');
+        updates.profile_pic = publicUrl;
       } else {
-        user.profilePic = profilePic;
+        updates.profile_pic = profilePic;
       }
     }
 
     // Lawyer specific fields
-    if (user.role === 'lawyer') {
-      if (practiceArea) user.practiceArea = practiceArea;
-      if (experience !== undefined) user.experience = Number(experience);
-      if (consultationFee !== undefined) user.consultationFee = Number(consultationFee);
+    if (req.user.role === 'lawyer') {
+      if (practiceArea) updates.practice_area = practiceArea;
+      if (experience !== undefined) updates.experience = Number(experience);
+      if (consultationFee !== undefined) updates.consultation_fee = Number(consultationFee);
     }
 
-    await user.save();
+    // Update in profiles table
+    const { data: updatedProfile, error: updateErr } = await supabase
+      .from('profiles')
+      .update(updates)
+      .eq('id', req.user._id)
+      .select('*')
+      .single();
 
-    const updatedUser = await User.findById(user._id).select('-password');
-    res.json(updatedUser);
+    if (updateErr) {
+      return res.status(400).json({ message: updateErr.message });
+    }
+
+    // Update email in Supabase auth if changed
+    if (email && email !== req.user.email) {
+      await supabase.auth.admin.updateUserById(req.user._id, { email });
+    }
+
+    res.json(mapProfile(updatedProfile, email || req.user.email));
   } catch (error) {
     console.error('Update profile error:', error.message);
     res.status(500).json({ message: 'Server error updating profile' });
@@ -230,7 +273,7 @@ router.put('/profile', protect, async (req, res) => {
 
 /**
  * @route   POST /api/auth/upload
- * @desc    Upload an image directly to Cloudinary (used by chat attachments)
+ * @desc    Upload an image directly to Supabase Storage (used by chat attachments)
  * @access  Private
  */
 router.post('/upload', protect, async (req, res) => {
@@ -240,11 +283,11 @@ router.post('/upload', protect, async (req, res) => {
   }
 
   try {
-    const secureUrl = await uploadImage(image, 'lawwise_chat');
-    res.json({ imageUrl: secureUrl });
+    const publicUrl = await uploadFile(image, 'chat');
+    res.json({ imageUrl: publicUrl });
   } catch (error) {
     console.error('Upload endpoint error:', error.message);
-    res.status(500).json({ message: 'Server error uploading image to Cloudinary' });
+    res.status(500).json({ message: 'Server error uploading image: ' + error.message });
   }
 });
 

@@ -318,7 +318,7 @@ function generateInvoicePDF(appointment, lawyer, client) {
 
       currentY += 20;
 
-      const fee = lawyerObj.consultationFee || 500;
+      const fee = lawyerObj.consultationFee || 1000;
 
       // Table Row Content
       doc.fillColor('#0F172A')

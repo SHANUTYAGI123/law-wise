@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const User = require('../models/User');
+const { supabase, mapProfile } = require('../lib/supabase');
 const { protect } = require('../middleware/auth');
 const { authorize } = require('../middleware/role');
 const emailService = require('../services/emailService');
@@ -8,33 +8,43 @@ const emailService = require('../services/emailService');
 /**
  * @route   GET /api/lawyers
  * @desc    Get all approved lawyers with optional filters (practiceArea, language, rating, fee)
- * @access  Private (Registered Clients/Lawyers/Admins)
+ * @access  Public
  */
-router.get('/', protect, async (req, res) => {
+router.get('/', async (req, res) => {
   const { practiceArea, language, rating, maxFee } = req.query;
 
   try {
-    // Basic filter: must be a lawyer and must be approved by admin
-    const query = { role: 'lawyer', isApproved: true };
+    let query = supabase
+      .from('profiles')
+      .select('*')
+      .eq('role', 'lawyer')
+      .eq('is_approved', true);
 
     if (practiceArea) {
-      query.practiceArea = { $regex: new RegExp(practiceArea, 'i') };
+      query = query.ilike('practice_area', `%${practiceArea}%`);
     }
 
     if (language) {
-      query.languages = { $in: [new RegExp(language, 'i')] };
+      query = query.contains('languages', [language]);
     }
 
     if (rating) {
-      query.rating = { $gte: Number(rating) };
+      query = query.gte('rating', Number(rating));
     }
 
     if (maxFee) {
-      query.consultationFee = { $lte: Number(maxFee) };
+      query = query.lte('consultation_fee', Number(maxFee));
     }
 
-    const lawyers = await User.find(query).select('-password');
-    res.json(lawyers);
+    const { data: lawyers, error } = await query.order('rating', { ascending: false });
+
+    if (error) {
+      console.error('Fetch lawyers error from Supabase:', error.message);
+      return res.status(500).json({ message: 'Error fetching lawyers: ' + error.message });
+    }
+
+    const formatted = (lawyers || []).map(l => mapProfile(l));
+    res.json(formatted);
   } catch (error) {
     console.error('Fetch lawyers error:', error.message);
     res.status(500).json({ message: 'Server error fetching lawyer list' });
@@ -48,8 +58,17 @@ router.get('/', protect, async (req, res) => {
  */
 router.get('/admin/all', protect, authorize('admin'), async (req, res) => {
   try {
-    const lawyers = await User.find({ role: 'lawyer' }).select('-password');
-    res.json(lawyers);
+    const { data: lawyers, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('role', 'lawyer')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return res.status(500).json({ message: 'Error fetching admin lawyer list: ' + error.message });
+    }
+
+    res.json((lawyers || []).map(l => mapProfile(l)));
   } catch (error) {
     console.error('Fetch all admin lawyers error:', error.message);
     res.status(500).json({ message: 'Server error fetching admin lawyer list' });
@@ -65,33 +84,56 @@ router.put('/:id/approve', protect, authorize('admin'), async (req, res) => {
   const { isApproved } = req.body;
 
   try {
-    const lawyer = await User.findOne({ _id: req.params.id, role: 'lawyer' });
-    if (!lawyer) {
+    // Check if lawyer exists
+    const { data: lawyer, error: findErr } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', req.params.id)
+      .eq('role', 'lawyer')
+      .single();
+
+    if (findErr || !lawyer) {
       return res.status(404).json({ message: 'Lawyer not found' });
     }
 
-    const previouslyApproved = lawyer.isApproved;
-    lawyer.isApproved = isApproved;
-    await lawyer.save();
+    const previouslyApproved = lawyer.is_approved;
 
-    // Send email to lawyer if they were newly approved (non-blocking)
+    const { data: updatedList, error: updateErr } = await supabase
+      .from('profiles')
+      .update({ is_approved: Boolean(isApproved) })
+      .eq('id', req.params.id)
+      .select('*');
+
+    if (updateErr || !updatedList || updatedList.length === 0) {
+      return res.status(500).json({ message: 'Error updating lawyer approval: ' + (updateErr?.message || 'Lawyer not found') });
+    }
+    const updatedLawyer = updatedList[0];
+
+    // Send email to lawyer if newly approved (non-blocking)
     if (isApproved && !previouslyApproved) {
-      emailService.sendLawyerApprovedNotification(lawyer.email, lawyer.name).catch(err => {
-        console.error(`Error sending approval email to Adv. ${lawyer.name}:`, err.message);
-      });
+      // Fetch email from auth admin if needed
+      let lawyerEmail = lawyer.email;
+      if (!lawyerEmail) {
+        try {
+          const { data: authUser } = await supabase.auth.admin.getUserById(lawyer.id);
+          lawyerEmail = authUser?.user?.email;
+        } catch (_) {}
+      }
+
+      if (lawyerEmail) {
+        emailService.sendLawyerApprovedNotification(lawyerEmail, lawyer.name).catch(err => {
+          console.error(`Error sending approval email to Adv. ${lawyer.name}:`, err.message);
+        });
+      }
     }
 
     res.json({
-      message: `Lawyer ${lawyer.name} has been ${isApproved ? 'approved' : 'unapproved'}.`,
+      message: `Lawyer ${updatedLawyer.name} has been ${isApproved ? 'approved' : 'unapproved'}.`,
       lawyer: {
-        _id: lawyer._id,
-        name: lawyer.name,
-        isApproved: lawyer.isApproved
-      },
-      doctor: {
-        _id: lawyer._id,
-        name: lawyer.name,
-        isApproved: lawyer.isApproved
+        _id: updatedLawyer.id,
+        id: updatedLawyer.id,
+        name: updatedLawyer.name,
+        isApproved: updatedLawyer.is_approved
       }
     });
   } catch (error) {
@@ -107,11 +149,18 @@ router.put('/:id/approve', protect, authorize('admin'), async (req, res) => {
  */
 router.get('/:id', protect, async (req, res) => {
   try {
-    const lawyer = await User.findOne({ _id: req.params.id, role: 'lawyer' }).select('-password');
-    if (!lawyer) {
+    const { data: lawyer, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', req.params.id)
+      .eq('role', 'lawyer')
+      .single();
+
+    if (error || !lawyer) {
       return res.status(404).json({ message: 'Lawyer not found' });
     }
-    res.json(lawyer);
+
+    res.json(mapProfile(lawyer));
   } catch (error) {
     console.error('Fetch lawyer details error:', error.message);
     res.status(500).json({ message: 'Server error fetching lawyer details' });

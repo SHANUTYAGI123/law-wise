@@ -9,8 +9,10 @@ venv/
 !.env.example
 backend/.env
 backend/.env.*
+!backend/.env.example
 frontend/.env
 frontend/.env.*
+!frontend/.env.example
 
 # Build outputs
 dist/
@@ -37,3 +39,12 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+
+# Python cache and environments
+__pycache__/
+*.py[cod]
+*$py.class
+ai-service/__pycache__/
+ai-service/venv/
+ai-service/.venv/
+

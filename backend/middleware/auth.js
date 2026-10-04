@@ -1,34 +1,41 @@
-const jwt = require('jsonwebtoken');
-const User = require('../models/User');
+const { supabase, mapProfile } = require('../lib/supabase');
 
 const protect = async (req, res, next) => {
   let token;
 
   if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
     try {
-      // Get token from header
       token = req.headers.authorization.split(' ')[1];
 
-      // Verify token
-      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'super_secret_key_lawwise_123!@#');
-
-      // Get user from the token, exclude password
-      req.user = await User.findById(decoded.id).select('-password');
-      
-      if (!req.user) {
-        return res.status(401).json({ message: 'Not authorized, user not found' });
+      // 1. Verify token strictly via native Supabase Auth
+      const { data: authData, error: authError } = await supabase.auth.getUser(token);
+      if (authError || !authData?.user) {
+        return res.status(401).json({ message: 'Not authorized, invalid or expired session token' });
       }
 
-      next();
+      const userId = authData.user.id;
+      const userEmail = authData.user.email;
+
+      // 2. Fetch user profile from Supabase profiles table
+      const { data: profile, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', userId)
+        .single();
+
+      if (error || !profile) {
+        return res.status(401).json({ message: 'Not authorized, user profile not found' });
+      }
+
+      req.user = mapProfile(profile, userEmail);
+      return next();
     } catch (error) {
-      console.error('JWT Verification Error:', error.message);
-      return res.status(401).json({ message: 'Not authorized, token failed' });
+      console.error('Auth protect error:', error.message);
+      return res.status(401).json({ message: 'Not authorized, token verification failed' });
     }
   }
 
-  if (!token) {
-    return res.status(401).json({ message: 'Not authorized, no token provided' });
-  }
+  return res.status(401).json({ message: 'Not authorized, no token provided' });
 };
 
 module.exports = { protect };

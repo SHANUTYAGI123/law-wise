@@ -397,13 +397,9 @@ module.exports = {
   sendSignupNotification,
   sendLoginNotification,
   sendLawyerPendingApprovalNotification,
-  sendDoctorPendingApprovalNotification: sendLawyerPendingApprovalNotification,
   sendLawyerApprovedNotification,
-  sendDoctorApprovedNotification: sendLawyerApprovedNotification,
   sendClientBookingAndPaymentNotification,
-  sendPatientBookingAndPaymentNotification: sendClientBookingAndPaymentNotification,
   sendLawyerBookingAndPaymentNotification,
-  sendDoctorBookingAndPaymentNotification: sendLawyerBookingAndPaymentNotification,
   sendBookingConfirmation,
   sendCancellationNotification,
   sendLegalOpinionReadyNotification

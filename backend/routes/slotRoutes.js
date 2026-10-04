@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const Slot = require('../models/Slot');
+const { supabase, mapSlot } = require('../lib/supabase');
 const { protect } = require('../middleware/auth');
 const { authorize } = require('../middleware/role');
 
@@ -10,7 +10,7 @@ const { authorize } = require('../middleware/role');
  * @access  Private (Lawyer only)
  */
 router.post('/', protect, authorize('lawyer'), async (req, res) => {
-  const { slots } = req.body; // Expecting array of { date: 'YYYY-MM-DD', startTime: 'HH:MM', endTime: 'HH:MM' }
+  const { slots } = req.body;
 
   if (!req.user.isApproved) {
     return res.status(403).json({ message: 'Your lawyer profile is pending admin approval. You cannot set slots yet.' });
@@ -32,21 +32,26 @@ router.post('/', protect, authorize('lawyer'), async (req, res) => {
         continue;
       }
 
-      try {
-        const slot = await Slot.create({
-          lawyerId: req.user._id,
+      const { data, error } = await supabase
+        .from('slots')
+        .insert({
+          lawyer_id: req.user._id,
           date,
-          startTime,
-          endTime,
+          start_time: startTime,
+          end_time: endTime,
           status: 'available'
-        });
-        createdSlots.push(slot);
-      } catch (err) {
-        if (err.code === 11000) {
+        })
+        .select('*')
+        .single();
+
+      if (error) {
+        if (error.code === '23505') {
           errors.push({ slot: slotData, error: 'A slot for this date and time already exists.' });
         } else {
-          errors.push({ slot: slotData, error: err.message });
+          errors.push({ slot: slotData, error: error.message });
         }
+      } else {
+        createdSlots.push(mapSlot(data));
       }
     }
 
@@ -62,17 +67,27 @@ router.post('/', protect, authorize('lawyer'), async (req, res) => {
 });
 
 const getSlotsHandler = async (req, res) => {
-  const { all } = req.query; // If all=true, return booked too (useful for lawyer dashboard)
+  const { all } = req.query;
 
   try {
-    const filter = { lawyerId: req.params.lawyerId };
+    let query = supabase
+      .from('slots')
+      .select('*')
+      .eq('lawyer_id', req.params.lawyerId);
+
     if (all !== 'true') {
-      filter.status = 'available';
+      query = query.eq('status', 'available');
     }
 
-    // Sort by date then start time
-    const slots = await Slot.find(filter).sort({ date: 1, startTime: 1 });
-    res.json(slots);
+    const { data: slots, error } = await query
+      .order('date', { ascending: true })
+      .order('start_time', { ascending: true });
+
+    if (error) {
+      return res.status(500).json({ message: 'Error fetching slots: ' + error.message });
+    }
+
+    res.json((slots || []).map(mapSlot));
   } catch (error) {
     console.error('Fetch slots error:', error.message);
     res.status(500).json({ message: 'Server error fetching slots' });
@@ -82,10 +97,9 @@ const getSlotsHandler = async (req, res) => {
 /**
  * @route   GET /api/slots/lawyer/:lawyerId
  * @desc    Get all available slots for a specific lawyer
- * @access  Private
+ * @access  Public
  */
-router.get('/lawyer/:lawyerId', protect, getSlotsHandler);
-router.get('/doctor/:lawyerId', protect, getSlotsHandler); // Backward compatibility
+router.get('/lawyer/:lawyerId', getSlotsHandler);
 
 /**
  * @route   DELETE /api/slots/:id
@@ -94,22 +108,33 @@ router.get('/doctor/:lawyerId', protect, getSlotsHandler); // Backward compatibi
  */
 router.delete('/:id', protect, authorize('lawyer'), async (req, res) => {
   try {
-    const slot = await Slot.findById(req.params.id);
-    if (!slot) {
+    const { data: slot, error: findErr } = await supabase
+      .from('slots')
+      .select('*')
+      .eq('id', req.params.id)
+      .single();
+
+    if (findErr || !slot) {
       return res.status(404).json({ message: 'Slot not found' });
     }
 
-    // Ensure slot belongs to this lawyer
-    if (slot.lawyerId.toString() !== req.user._id.toString()) {
+    if (slot.lawyer_id !== req.user._id) {
       return res.status(403).json({ message: 'You are not authorized to delete this slot.' });
     }
 
-    // Ensure slot is not booked
     if (slot.status === 'booked') {
       return res.status(400).json({ message: 'Cannot delete a booked slot.' });
     }
 
-    await Slot.findByIdAndDelete(req.params.id);
+    const { error: delErr } = await supabase
+      .from('slots')
+      .delete()
+      .eq('id', req.params.id);
+
+    if (delErr) {
+      return res.status(500).json({ message: 'Error deleting slot: ' + delErr.message });
+    }
+
     res.json({ message: 'Slot deleted successfully' });
   } catch (error) {
     console.error('Delete slot error:', error.message);

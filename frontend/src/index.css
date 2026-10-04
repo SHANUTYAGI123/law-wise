@@ -1026,3 +1026,65 @@ h1, h2, h3, h4, h5, h6 {
   padding-top: 12px;
   margin-top: 4px;
 }
+
+/* ─── Session Loader ─────────────────────────────────────────────────────────── */
+.session-loader {
+  display: flex;
+  height: 80vh;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.session-loader-spinner {
+  width: 40px;
+  height: 40px;
+  border: 3px solid rgba(30, 58, 138, 0.1);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 0.85s linear infinite;
+}
+
+.session-loader-text {
+  color: var(--text-dim);
+  font-size: 0.95rem;
+}
+
+/* ─── 404 Not Found Page ─────────────────────────────────────────────────────── */
+.not-found-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 70vh;
+  text-align: center;
+  padding: 40px 20px;
+  gap: 12px;
+}
+
+.not-found-code {
+  font-family: var(--font-title);
+  font-size: clamp(5rem, 15vw, 9rem);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  background: var(--primary-gradient);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  line-height: 1;
+  opacity: 0.3;
+}
+
+.not-found-title {
+  font-size: 1.6rem;
+  color: var(--text-main);
+  margin-top: -8px;
+}
+
+.not-found-desc {
+  color: var(--text-muted);
+  font-size: 0.95rem;
+  max-width: 380px;
+  line-height: 1.6;
+}

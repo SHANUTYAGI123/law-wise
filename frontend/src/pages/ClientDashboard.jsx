@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../App';
 import ChatRoom from '../components/ChatRoom';
 import Modal from '../components/Modal';
-import { Calendar, CreditCard, MessageSquare, FileText, XCircle, Sparkles, Download, Scale, AlertTriangle, Upload, Trash2, ArrowRight } from 'lucide-react';
+import { Calendar, CreditCard, MessageSquare, FileText, XCircle, Sparkles, Download, Scale, AlertTriangle, Upload, Trash2, ArrowRight, Zap, CheckCircle, Lock, Shield } from 'lucide-react';
 
 export default function ClientDashboard({ API_URL }) {
   const { user, token } = useAuth();
@@ -34,6 +34,11 @@ export default function ClientDashboard({ API_URL }) {
   const [chatMessage, setChatMessage] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
 
+  // Lawyer Confidentiality & Assignment State
+  const [uploadLawyerId, setUploadLawyerId] = useState('');
+  const [availableLawyers, setAvailableLawyers] = useState([]);
+  const [updatingPermId, setUpdatingPermId] = useState(null);
+
   // Tabs: 'appointments' or 'reports'
   const [activeTab, setActiveTab] = useState('appointments');
   const [detailTab, setDetailTab] = useState('insights'); // insights, findings, chat
@@ -41,7 +46,61 @@ export default function ClientDashboard({ API_URL }) {
   useEffect(() => {
     fetchMyConsultations();
     fetchMyReports();
+    fetchLawyersList();
   }, []);
+
+  const fetchLawyersList = async () => {
+    try {
+      const res = await fetch(`${API_URL}/lawyers`);
+      if (res.ok) {
+        const data = await res.json();
+        setAvailableLawyers(Array.isArray(data) ? data : []);
+      }
+    } catch (err) {
+      console.error('Error loading lawyers list:', err);
+    }
+  };
+
+  // Derive unique hired lawyers from client's appointments
+  const hiredLawyerMap = React.useMemo(() => {
+    const map = new Map();
+    (appointments || []).forEach(a => {
+      const l = a.lawyer || a.lawyerId;
+      if (l && (l._id || l.id)) {
+        const id = l._id || l.id;
+        const name = l.name || 'Advocate';
+        const practiceArea = l.practiceArea || '';
+        map.set(id, { id, name, practiceArea, isHired: true });
+      }
+    });
+    return map;
+  }, [appointments]);
+
+  // Combined options: Hired advocates first, then other verified advocates
+  const lawyerOptions = React.useMemo(() => {
+    const list = [];
+    const seen = new Set();
+
+    hiredLawyerMap.forEach(l => {
+      seen.add(l.id);
+      list.push(l);
+    });
+
+    (availableLawyers || []).forEach(l => {
+      const id = l._id || l.id;
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        list.push({
+          id,
+          name: l.name || 'Advocate',
+          practiceArea: l.practiceArea || '',
+          isHired: false
+        });
+      }
+    });
+
+    return list;
+  }, [hiredLawyerMap, availableLawyers]);
 
   const fetchMyReports = async () => {
     setLoadingReports(true);
@@ -83,6 +142,11 @@ export default function ClientDashboard({ API_URL }) {
         setUploadProgress('AI is extracting text and analyzing document findings...');
         const base64 = reader.result;
         
+        const chosen = lawyerOptions.find(l => l.id === uploadLawyerId);
+        const assignedName = uploadLawyerId === 'all' 
+          ? 'All Hired Lawyers' 
+          : (chosen ? chosen.name : 'Private (Only Me)');
+
         const res = await fetch(`${API_URL}/reports/upload`, {
           method: 'POST',
           headers: {
@@ -91,14 +155,21 @@ export default function ClientDashboard({ API_URL }) {
           },
           body: JSON.stringify({
             fileBase64: base64,
-            fileName: file.name
+            fileName: file.name,
+            assignedLawyerId: uploadLawyerId || null,
+            assignedLawyerName: assignedName
           })
         });
 
         const data = await res.json();
         if (res.ok) {
           fetchMyReports();
-          alert('Document analyzed successfully! View legal details in the documents list.');
+          const targetMsg = uploadLawyerId === 'all'
+            ? 'Shared with all your booked advocates.'
+            : uploadLawyerId
+              ? `Privileged confidentiality assigned exclusively to Adv. ${assignedName}.`
+              : 'Stored privately in your personal vault (no advocate access).';
+          alert(`Document analyzed successfully!\n\n${targetMsg}`);
         } else {
           alert(data.message || 'Failed to analyze report.');
         }
@@ -116,6 +187,44 @@ export default function ClientDashboard({ API_URL }) {
       setUploadProgress('');
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleUpdateDocumentPermission = async (reportId, newLawyerId) => {
+    setUpdatingPermId(reportId);
+    try {
+      const chosen = lawyerOptions.find(l => l.id === newLawyerId);
+      const newName = newLawyerId === 'all' 
+        ? 'All Hired Lawyers' 
+        : (chosen ? chosen.name : 'Private (Only Me)');
+
+      const res = await fetch(`${API_URL}/reports/${reportId}/assign`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          assignedLawyerId: newLawyerId || null,
+          assignedLawyerName: newName
+        })
+      });
+
+      if (res.ok) {
+        const updated = await res.json();
+        setReports(prev => prev.map(r => r._id === reportId ? updated : r));
+        if (selectedReport?._id === reportId) {
+          setSelectedReport(updated);
+        }
+      } else {
+        const err = await res.json();
+        alert(err.message || 'Failed to update document sharing permission.');
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Error updating document sharing permissions.');
+    } finally {
+      setUpdatingPermId(null);
+    }
   };
 
   const handleSendChat = async (reportId) => {
@@ -254,6 +363,42 @@ export default function ClientDashboard({ API_URL }) {
       console.error(err);
       alert('Error connecting to payment gateway.');
       setPayingAppt(null);
+    } finally {
+      setPaymentLoading(false);
+    }
+  };
+
+  // Instant Test Simulator (bypasses card entry during development and test mode)
+  const handleSimulatePayment = async (targetAppt = null) => {
+    const apptToPay = targetAppt || payingAppt;
+    if (!apptToPay) return;
+    setPaymentLoading(true);
+    try {
+      const verifyRes = await fetch(`${API_URL}/payments/verify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          appointmentId: apptToPay._id,
+          simulateSuccess: true
+        })
+      });
+
+      if (verifyRes.ok) {
+        setPaymentSuccess(true);
+        setTimeout(() => {
+          setPayingAppt(null);
+          fetchMyConsultations();
+        }, 1200);
+      } else {
+        const verifyData = await verifyRes.json();
+        throw new Error(verifyData.message || 'Payment simulation failed');
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Error during simulated payment: ' + err.message);
     } finally {
       setPaymentLoading(false);
     }
@@ -516,14 +661,35 @@ export default function ClientDashboard({ API_URL }) {
                     
                     {/* Unpaid Booking Actions */}
                     {appt.status === 'pending' && appt.paymentStatus === 'pending' && (
-                      <button 
-                        onClick={() => handleStartPayment(appt)} 
-                        className="btn btn-primary" 
-                        style={{ padding: '8px 16px', fontSize: '0.85rem' }}
-                      >
-                        <CreditCard size={14} />
-                        <span>Complete Payment</span>
-                      </button>
+                      <>
+                        <button 
+                          onClick={() => handleStartPayment(appt)} 
+                          className="btn btn-primary" 
+                          style={{ padding: '8px 16px', fontSize: '0.85rem' }}
+                        >
+                          <CreditCard size={14} />
+                          <span>Complete Payment</span>
+                        </button>
+
+                        <button 
+                          onClick={() => handleSimulatePayment(appt)} 
+                          className="btn btn-secondary" 
+                          style={{ 
+                            padding: '8px 16px', 
+                            fontSize: '0.85rem', 
+                            color: '#10b981', 
+                            borderColor: 'rgba(16, 185, 129, 0.3)', 
+                            display: 'flex', 
+                            alignItems: 'center', 
+                            gap: '6px',
+                            background: 'rgba(16, 185, 129, 0.05)'
+                          }}
+                          title="Instantly approve and confirm in test mode"
+                        >
+                          <Zap size={14} />
+                          <span>Instant Test Confirm</span>
+                        </button>
+                      </>
                     )}
 
                     {/* Active Consultation Room Action */}
@@ -618,9 +784,101 @@ export default function ClientDashboard({ API_URL }) {
           )}
         </div>
       ) : (
-        /* MEDICAL REPORTS ANALYZER TAB VIEW */
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }} className="animate-fade-in">
+        /* LEGAL CASE DOCUMENTS ANALYZER TAB VIEW */
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }} className="animate-fade-in">
           
+          {/* Advocate Confidentiality & Privacy Control */}
+          <div 
+            className="glass-panel" 
+            style={{ 
+              padding: '22px 26px', 
+              borderRadius: '16px', 
+              border: '1.5px solid rgba(15, 118, 110, 0.25)', 
+              background: 'linear-gradient(135deg, rgba(15, 118, 110, 0.05) 0%, rgba(255, 255, 255, 0.8) 100%)',
+              boxShadow: '0 4px 20px -2px rgba(15, 118, 110, 0.06)'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: '20px' }}>
+              <div style={{ flex: '1 1 340px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                  <Shield size={20} style={{ color: 'var(--primary)' }} />
+                  <h4 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: 'var(--text-main)' }}>
+                    Document Confidentiality & Advocate Sharing
+                  </h4>
+                </div>
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>
+                  Choose which specific advocate has privileged access to this upload. Other advocates you have hired for different matters will <strong>NOT</strong> be able to view or access this file.
+                </p>
+              </div>
+
+              <div style={{ flex: '1 1 300px', minWidth: '260px' }}>
+                <label style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-main)', display: 'block', marginBottom: '6px' }}>
+                  Assign Privileged Access To:
+                </label>
+                <select
+                  value={uploadLawyerId}
+                  onChange={(e) => setUploadLawyerId(e.target.value)}
+                  className="form-control"
+                  style={{ 
+                    width: '100%', 
+                    fontSize: '0.88rem', 
+                    padding: '10px 12px', 
+                    borderRadius: '10px', 
+                    border: '1.5px solid var(--primary)',
+                    background: 'var(--card-bg, #fff)',
+                    color: 'var(--text-main)',
+                    fontWeight: 600
+                  }}
+                >
+                  <option value="">🔒 Private (Personal Vault Only — No Advocate Access)</option>
+                  
+                  {lawyerOptions.some(l => l.isHired) && (
+                    <optgroup label="── My Booked Advocates ──">
+                      {lawyerOptions.filter(l => l.isHired).map(l => (
+                        <option key={l.id} value={l.id}>
+                          ⚖️ Adv. {l.name} — {l.practiceArea || 'Advocate'}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+
+                  {lawyerOptions.some(l => !l.isHired) && (
+                    <optgroup label="── Other Verified Advocates ──">
+                      {lawyerOptions.filter(l => !l.isHired).map(l => (
+                        <option key={l.id} value={l.id}>
+                          ⚖️ Adv. {l.name} — {l.practiceArea || 'Specialist'}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+
+                  <option value="all">🌐 Share with ALL My Booked Advocates</option>
+                </select>
+
+                <div style={{ 
+                  marginTop: '10px', 
+                  fontSize: '0.78rem', 
+                  padding: '6px 10px',
+                  borderRadius: '6px',
+                  background: uploadLawyerId === '' ? 'rgba(100, 116, 139, 0.08)' : uploadLawyerId === 'all' ? 'rgba(234, 179, 8, 0.1)' : 'rgba(15, 118, 110, 0.08)',
+                  color: uploadLawyerId === '' ? '#64748b' : uploadLawyerId === 'all' ? '#ca8a04' : 'var(--primary)',
+                  display: 'flex', 
+                  alignItems: 'center', 
+                  gap: '6px' 
+                }}>
+                  <Lock size={13} style={{ flexShrink: 0 }} />
+                  {uploadLawyerId === '' ? (
+                    <span><strong>Vault Mode:</strong> Document is strictly private for your AI review only.</span>
+                  ) : uploadLawyerId === 'all' ? (
+                    <span><strong>Shared:</strong> All advocates you have booked consultations with can review this.</span>
+                  ) : (
+                    <span><strong>Confidential:</strong> Privileged strictly to <strong>Adv. {lawyerOptions.find(l => l.id === uploadLawyerId)?.name || 'Selected Advocate'}</strong>.</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* Drag & Drop Upload Zone */}
           <div 
             className="glass-panel" 
@@ -743,6 +1001,67 @@ export default function ClientDashboard({ API_URL }) {
                         </p>
                       </div>
 
+                      {/* Privileged Sharing Badge & Quick Reassign */}
+                      <div 
+                        style={{ 
+                          padding: '8px 12px', 
+                          background: report.assignedLawyerId === 'all' 
+                            ? 'rgba(234, 179, 8, 0.08)' 
+                            : report.assignedLawyerId 
+                              ? 'rgba(15, 118, 110, 0.07)' 
+                              : 'rgba(100, 116, 139, 0.08)',
+                          border: `1px solid ${
+                            report.assignedLawyerId === 'all' 
+                              ? 'rgba(234, 179, 8, 0.25)' 
+                              : report.assignedLawyerId 
+                                ? 'rgba(15, 118, 110, 0.22)' 
+                                : 'rgba(100, 116, 139, 0.2)'
+                          }`,
+                          borderRadius: '8px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '6px',
+                          marginTop: '6px'
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', color: report.assignedLawyerId ? 'var(--primary)' : 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <Lock size={12} />
+                            {report.assignedLawyerId === 'all' ? 'Shared with All Advocates' : report.assignedLawyerId ? `Privileged: Adv. ${report.assignedLawyerName || 'Lawyer'}` : 'Confidential (Only Me)'}
+                          </span>
+                          {updatingPermId === report._id && (
+                            <span style={{ fontSize: '0.7rem', color: 'var(--primary)' }}>Saving...</span>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <label style={{ fontSize: '0.73rem', color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>Access:</label>
+                          <select 
+                            value={report.assignedLawyerId || ''} 
+                            onChange={(e) => handleUpdateDocumentPermission(report._id, e.target.value)}
+                            disabled={updatingPermId === report._id}
+                            style={{ 
+                              width: '100%', 
+                              fontSize: '0.76rem', 
+                              padding: '4px 6px', 
+                              borderRadius: '6px', 
+                              border: '1px solid var(--border-color)', 
+                              background: 'var(--card-bg, #fff)', 
+                              color: 'var(--text-main)',
+                              cursor: 'pointer' 
+                            }}
+                          >
+                            <option value="">🔒 Private (Personal Vault Only)</option>
+                            {lawyerOptions.map(l => (
+                              <option key={l.id} value={l.id}>
+                                ⚖️ Adv. {l.name} {l.isHired ? '★ (Hired)' : ''}
+                              </option>
+                            ))}
+                            <option value="all">🌐 All My Hired Advocates</option>
+                          </select>
+                        </div>
+                      </div>
+
                       {/* Footer Actions */}
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border-color)', paddingTop: '12px', marginTop: '4px' }}>
                         <button 
@@ -818,7 +1137,7 @@ export default function ClientDashboard({ API_URL }) {
               <p style={{ fontSize: '0.85rem', color: 'var(--primary)' }}>{payingAppt?.lawyerId?.practiceArea}</p>
               <div style={{ borderTop: '1px solid var(--border-color)', marginTop: '12px', paddingTop: '12px', display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
                 <span>Total Amount:</span>
-                <span style={{ color: '#10b981' }}>₹{payingAppt?.lawyerId?.consultationFee || 500}</span>
+                <span style={{ color: '#10b981' }}>₹{payingAppt?.lawyerId?.consultationFee || 1000}</span>
               </div>
             </div>
 
@@ -826,19 +1145,19 @@ export default function ClientDashboard({ API_URL }) {
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', background: 'rgba(245, 158, 11, 0.05)', border: '1px solid rgba(245, 158, 11, 0.15)', padding: '12px', borderRadius: '8px', fontSize: '0.85rem', color: '#fbbf24' }}>
                 <AlertTriangle size={18} style={{ flexShrink: 0 }} />
                 <div>
-                  <strong>Sandbox Simulation Mode:</strong> Razorpay integration credentials are not set. Clicking Pay below will simulate a successful card capture webhook trigger.
+                  <strong>Sandbox Simulation Mode:</strong> Razorpay integration is running in mock mode. Clicking confirm will simulate a successful card capture.
                 </div>
               </div>
             ) : (
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', background: 'rgba(15, 118, 110, 0.05)', border: '1px solid rgba(15, 118, 110, 0.15)', padding: '12px', borderRadius: '8px', fontSize: '0.85rem', color: 'var(--primary)' }}>
                 <CreditCard size={18} style={{ flexShrink: 0, color: 'var(--primary)' }} />
                 <div>
-                  <strong>Razorpay Test Mode:</strong> Active credentials detected. You will be redirected to the secure Razorpay payment frame to complete your test checkout.
+                  <strong>Gateway Test Mode:</strong> You can test with Razorpay's test modal, or use the <strong>Instant Test Confirm</strong> button to immediately approve and open the consultation chat.
                 </div>
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '10px' }}>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'flex-end', marginTop: '10px' }}>
               <button 
                 type="button" 
                 onClick={() => setPayingAppt(null)} 
@@ -847,20 +1166,36 @@ export default function ClientDashboard({ API_URL }) {
               >
                 Cancel
               </button>
+
               <button 
                 type="button" 
-                onClick={handleProcessPayment} 
+                onClick={() => handleSimulatePayment(payingAppt)} 
                 className="btn btn-primary"
                 disabled={paymentLoading}
+                style={{ 
+                  background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', 
+                  border: 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}
               >
-                {paymentLoading 
-                  ? (isMockPayment ? 'Simulating capture...' : 'Opening Checkout...') 
-                  : (isMockPayment 
-                      ? `Simulate Payment ₹${payingAppt?.lawyerId?.consultationFee || 500}` 
-                      : `Pay via Razorpay ₹${payingAppt?.lawyerId?.consultationFee || 500}`
-                    )
-                }
+                <Zap size={15} />
+                <span>Instant Test Confirm (1-Click)</span>
               </button>
+
+              {!isMockPayment && (
+                <button 
+                  type="button" 
+                  onClick={handleProcessPayment} 
+                  className="btn btn-secondary"
+                  disabled={paymentLoading}
+                  style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+                >
+                  <CreditCard size={15} />
+                  <span>{paymentLoading ? 'Opening...' : `Razorpay Modal (₹${payingAppt?.lawyerId?.consultationFee || 1000})`}</span>
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -925,6 +1260,64 @@ export default function ClientDashboard({ API_URL }) {
                 </div>
               </div>
             )}
+
+            {/* Privileged Advocate Confidentiality Bar */}
+            <div 
+              style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'space-between', 
+                flexWrap: 'wrap', 
+                gap: '12px', 
+                padding: '12px 18px', 
+                background: selectedReport.assignedLawyerId === 'all' 
+                  ? 'rgba(234, 179, 8, 0.08)' 
+                  : selectedReport.assignedLawyerId 
+                    ? 'rgba(15, 118, 110, 0.08)' 
+                    : 'rgba(100, 116, 139, 0.08)',
+                border: `1px solid ${
+                  selectedReport.assignedLawyerId === 'all' 
+                    ? 'rgba(234, 179, 8, 0.25)' 
+                    : selectedReport.assignedLawyerId 
+                      ? 'rgba(15, 118, 110, 0.22)' 
+                      : 'rgba(100, 116, 139, 0.2)'
+                }`,
+                borderRadius: '12px' 
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{ padding: '8px', borderRadius: '50%', background: 'rgba(15, 118, 110, 0.12)', color: 'var(--primary)' }}>
+                  <Lock size={16} />
+                </div>
+                <div>
+                  <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-main)', display: 'block' }}>
+                    Attorney-Client Privilege Status
+                  </span>
+                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    Currently shared with: <strong style={{ color: 'var(--primary)' }}>{selectedReport.assignedLawyerName || 'Private (Only Me)'}</strong>
+                  </span>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>Change Privileged Access:</span>
+                <select 
+                  value={selectedReport.assignedLawyerId || ''}
+                  onChange={(e) => handleUpdateDocumentPermission(selectedReport._id, e.target.value)}
+                  disabled={updatingPermId === selectedReport._id}
+                  className="form-control"
+                  style={{ fontSize: '0.8rem', padding: '6px 10px', borderRadius: '8px', minWidth: '220px' }}
+                >
+                  <option value="">🔒 Private (Personal Vault Only)</option>
+                  {lawyerOptions.map(l => (
+                    <option key={l.id} value={l.id}>
+                      ⚖️ Adv. {l.name} {l.isHired ? '★ (Hired)' : ''}
+                    </option>
+                  ))}
+                  <option value="all">🌐 All My Hired Advocates</option>
+                </select>
+              </div>
+            </div>
 
             {/* Modal Inside Navigation Tabs */}
             <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>

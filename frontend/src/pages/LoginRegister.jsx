@@ -1,6 +1,20 @@
 import React, { useState } from 'react';
 import { useAuth } from '../App';
-import { Eye, EyeOff, KeyRound, Mail, User as UserIcon, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Mail, User as UserIcon, ShieldCheck, IndianRupee } from 'lucide-react';
+
+// ─── Practice Area → Fee Guidance Map ──────────────────────────────────────────
+// min: minimum accepted fee (INR), suggested: auto-filled default, max: upper hint
+const PRACTICE_AREA_FEES = {
+  'General Practice':          { min: 500,  suggested: 800,  max: 2000 },
+  'Corporate & Commercial Law':{ min: 2000, suggested: 3000, max: 8000 },
+  'Criminal Defense':          { min: 1500, suggested: 2000, max: 6000 },
+  'Family & Matrimonial Law':  { min: 800,  suggested: 1200, max: 3500 },
+  'Intellectual Property':     { min: 2000, suggested: 3500, max: 9000 },
+  'Real Estate & Property Law':{ min: 1000, suggested: 1800, max: 5000 },
+  'Civil Litigation':          { min: 1000, suggested: 1500, max: 4500 },
+  'Labor & Employment':        { min: 800,  suggested: 1200, max: 3000 },
+  'Tax & Financial Law':       { min: 1500, suggested: 2500, max: 7000 },
+};
 
 export default function LoginRegister() {
   const { login, register } = useAuth();
@@ -19,23 +33,19 @@ export default function LoginRegister() {
   const [practiceArea, setPracticeArea] = useState('General Practice');
   const [barNumber, setBarNumber] = useState('');
   const [experience, setExperience] = useState('');
-  const [consultationFee, setConsultationFee] = useState('');
+  const [consultationFee, setConsultationFee] = useState(PRACTICE_AREA_FEES['General Practice'].suggested);
 
   // Admin Security Field
   const [adminSecretKey, setAdminSecretKey] = useState('');
-  
-  // Available Legal Practice Areas
-  const specialties = [
-    'General Practice',
-    'Corporate & Commercial Law',
-    'Criminal Defense',
-    'Family & Matrimonial Law',
-    'Intellectual Property',
-    'Real Estate & Property Law',
-    'Civil Litigation',
-    'Labor & Employment',
-    'Tax & Financial Law'
-  ];
+
+  // Available Legal Practice Areas (keys of the fee map)
+  const specialties = Object.keys(PRACTICE_AREA_FEES);
+
+  // When a lawyer picks a practice area, auto-suggest the fee for that area
+  const handlePracticeAreaChange = (area) => {
+    setPracticeArea(area);
+    setConsultationFee(PRACTICE_AREA_FEES[area]?.suggested ?? 1000);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -232,7 +242,7 @@ export default function LoginRegister() {
                 <label className="form-label">Practice Area</label>
                 <select 
                   value={practiceArea} 
-                  onChange={(e) => setPracticeArea(e.target.value)}
+                  onChange={(e) => handlePracticeAreaChange(e.target.value)}
                   className="form-select"
                   style={{ width: '100%' }}
                 >
@@ -271,17 +281,33 @@ export default function LoginRegister() {
                 </div>
 
                 <div className="form-group" style={{ flex: 1 }}>
-                  <label className="form-label">Fee (INR)</label>
-                  <input 
-                    type="number" 
-                    value={consultationFee} 
-                    onChange={(e) => setConsultationFee(e.target.value)} 
-                    required 
-                    min="100"
-                    className="form-input" 
-                    placeholder="500" 
-                    style={{ width: '100%' }}
-                  />
+                  <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    Consultation Fee
+                    <span style={{
+                      fontSize: '0.72rem', fontWeight: 600, padding: '1px 7px',
+                      background: 'var(--primary-glow)', color: 'var(--primary)',
+                      borderRadius: '20px', border: '1px solid var(--border-color-glow)'
+                    }}>
+                      ₹{PRACTICE_AREA_FEES[practiceArea]?.min.toLocaleString('en-IN')}–
+                      ₹{PRACTICE_AREA_FEES[practiceArea]?.max.toLocaleString('en-IN')}
+                    </span>
+                  </label>
+                  <div style={{ position: 'relative' }}>
+                    <IndianRupee size={15} style={{ position: 'absolute', left: '12px', top: '13px', color: '#64748b' }} />
+                    <input 
+                      type="number" 
+                      value={consultationFee} 
+                      onChange={(e) => setConsultationFee(e.target.value)} 
+                      required 
+                      min={PRACTICE_AREA_FEES[practiceArea]?.min ?? 500}
+                      className="form-input" 
+                      placeholder={String(PRACTICE_AREA_FEES[practiceArea]?.suggested ?? 1000)}
+                      style={{ width: '100%', paddingLeft: '32px' }}
+                    />
+                  </div>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: '4px' }}>
+                    Suggested for {practiceArea.split(' ')[0]}: ₹{PRACTICE_AREA_FEES[practiceArea]?.suggested.toLocaleString('en-IN')}
+                  </p>
                 </div>
               </div>
             </div>

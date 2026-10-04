@@ -131,20 +131,19 @@ LawWise/
 3.  Configure variables in `.env`:
     ```env
     PORT=5050
-    MONGO_URI=mongodb://127.0.0.1:27017/lawwise
-    JWT_SECRET=super_secret_key_lawwise_123!@#
+    ADMIN_SECRET_KEY=LAWWISE_ADMIN_2026
+    
+    # Supabase Credentials (from Supabase Dashboard)
+    SUPABASE_URL=https://<your-project-id>.supabase.co
+    SUPABASE_SECRET_KEY=sb_secret_...
+    SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
     
     # Razorpay Credentials
     RAZORPAY_KEY_ID=rzp_test_...
     RAZORPAY_KEY_SECRET=your_razorpay_secret
     
-    # Cloudinary Credentials (for document uploads)
-    CLOUDINARY_CLOUD_NAME=your_cloud_name
-    CLOUDINARY_API_KEY=your_cloudinary_key
-    CLOUDINARY_API_SECRET=your_cloudinary_secret
-    
     # AI Service URL
-    AI_SERVICE_URL=http://localhost:8000
+    AI_SERVICE_URL=http://localhost:8001
     
     # Resend Email Configuration (Optional - falls back to console mock)
     RESEND_API_KEY=re_...

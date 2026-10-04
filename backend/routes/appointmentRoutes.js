@@ -1,15 +1,42 @@
 const express = require('express');
 const router = express.Router();
-const Appointment = require('../models/Appointment');
-const Slot = require('../models/Slot');
-const User = require('../models/User');
-const LegalOpinion = require('../models/LegalOpinion');
-const Message = require('../models/Message');
+const { supabase, mapAppointment, mapProfile, mapLegalOpinion, mapMessage } = require('../lib/supabase');
 const { protect } = require('../middleware/auth');
 const { authorize } = require('../middleware/role');
 const aiService = require('../services/aiService');
 const emailService = require('../services/emailService');
 const pdfService = require('../services/pdfService');
+
+// Helper to enrich appointment rows with client and lawyer profile details
+async function enrichAppointments(appointments) {
+  if (!appointments || appointments.length === 0) return [];
+
+  const userIds = [...new Set(
+    appointments.flatMap(a => [a.client_id, a.lawyer_id]).filter(Boolean)
+  )];
+
+  let profileMap = new Map();
+  if (userIds.length > 0) {
+    const { data: profiles } = await supabase
+      .from('profiles')
+      .select('*')
+      .in('id', userIds);
+
+    if (profiles) {
+      profiles.forEach(p => profileMap.set(p.id, mapProfile(p)));
+    }
+  }
+
+  return appointments.map(a => {
+    const client = profileMap.get(a.client_id) || { _id: a.client_id, id: a.client_id };
+    const lawyer = profileMap.get(a.lawyer_id) || { _id: a.lawyer_id, id: a.lawyer_id };
+    return mapAppointment({
+      ...a,
+      client,
+      lawyer
+    });
+  });
+}
 
 /**
  * @route   POST /api/appointments/case-check
@@ -44,40 +71,72 @@ router.post('/', protect, authorize('client'), async (req, res) => {
   }
 
   try {
-    // 1. Verify lawyer exists
-    const lawyer = await User.findOne({ _id: lawyerId, role: 'lawyer', isApproved: true });
-    if (!lawyer) {
+    // 1. Verify lawyer exists and is approved
+    const { data: lawyer, error: lawyerErr } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', lawyerId)
+      .eq('role', 'lawyer')
+      .eq('is_approved', true)
+      .single();
+
+    if (lawyerErr || !lawyer) {
       return res.status(404).json({ message: 'Approved lawyer not found.' });
     }
 
     // 2. Verify slot is available
-    const slot = await Slot.findOne({ _id: slotId, lawyerId, status: 'available' });
-    if (!slot) {
+    const { data: slot, error: slotErr } = await supabase
+      .from('slots')
+      .select('*')
+      .eq('id', slotId)
+      .eq('lawyer_id', lawyerId)
+      .eq('status', 'available')
+      .single();
+
+    if (slotErr || !slot) {
       return res.status(400).json({ message: 'Slot is not available or does not belong to this lawyer.' });
     }
 
-    // 3. Run AI Case Analyzer to recommend practice area
-    const aiSuggestion = await aiService.getSpecialistRecommendation(description);
+    // 3. AI Case Analyzer to recommend practice area
+    let aiSuggestion = { specialty: 'General Practice', reasoning: 'Standard intake' };
+    try {
+      aiSuggestion = await aiService.getSpecialistRecommendation(description);
+    } catch (e) {
+      console.warn('AI recommendation fallback:', e.message);
+    }
 
-    // 4. Lock slot status to 'booked' to prevent double booking
-    slot.status = 'booked';
-    await slot.save();
+    // 4. Lock slot status to 'booked'
+    await supabase
+      .from('slots')
+      .update({ status: 'booked' })
+      .eq('id', slotId);
 
-    // 5. Create appointment in pending status
-    const appointment = await Appointment.create({
-      clientId: req.user._id,
-      lawyerId,
-      slotId,
-      date: slot.date,
-      startTime: slot.startTime,
-      endTime: slot.endTime,
-      status: 'pending', // Pending payment
-      caseDescription: description,
-      aiPracticeAreaSuggestion: `${aiSuggestion.specialty} - ${aiSuggestion.reasoning}`,
-      paymentStatus: 'pending'
-    });
+    // 5. Create appointment
+    const { data: appointment, error: apptErr } = await supabase
+      .from('appointments')
+      .insert({
+        client_id: req.user._id,
+        lawyer_id: lawyerId,
+        slot_id: slotId,
+        date: slot.date,
+        start_time: slot.start_time,
+        end_time: slot.end_time,
+        status: 'pending',
+        case_description: description,
+        ai_practice_area_suggestion: `${aiSuggestion.specialty} - ${aiSuggestion.reasoning}`,
+        payment_status: 'pending'
+      })
+      .select('*')
+      .single();
 
-    res.status(201).json(appointment);
+    if (apptErr) {
+      // Revert slot if appointment creation failed
+      await supabase.from('slots').update({ status: 'available' }).eq('id', slotId);
+      return res.status(500).json({ message: 'Error creating appointment: ' + apptErr.message });
+    }
+
+    const [enriched] = await enrichAppointments([appointment]);
+    res.status(201).json(enriched);
   } catch (error) {
     console.error('Book appointment error:', error.message);
     res.status(500).json({ message: 'Server error creating appointment' });
@@ -85,35 +144,39 @@ router.post('/', protect, authorize('client'), async (req, res) => {
 });
 
 /**
+ * @route   GET /api/appointments/my-bookings
  * @route   GET /api/appointments
- * @desc    Get user's appointments (Client or Lawyer)
+ * @desc    Get user's appointments (Client or Lawyer or Admin)
  * @access  Private
  */
-router.get('/', protect, async (req, res) => {
+const fetchUserAppointments = async (req, res) => {
   try {
-    let appointments;
+    let query = supabase.from('appointments').select('*');
 
     if (req.user.role === 'client') {
-      appointments = await Appointment.find({ clientId: req.user._id })
-        .populate('lawyerId', 'name email practiceArea barNumber consultationFee profilePic')
-        .sort({ date: 1, startTime: 1 });
+      query = query.eq('client_id', req.user._id).order('date', { ascending: true }).order('start_time', { ascending: true });
     } else if (req.user.role === 'lawyer') {
-      appointments = await Appointment.find({ lawyerId: req.user._id })
-        .populate('clientId', 'name email profilePic')
-        .sort({ date: 1, startTime: 1 });
+      query = query.eq('lawyer_id', req.user._id).order('date', { ascending: true }).order('start_time', { ascending: true });
     } else if (req.user.role === 'admin') {
-      appointments = await Appointment.find()
-        .populate('clientId', 'name email')
-        .populate('lawyerId', 'name email practiceArea barNumber')
-        .sort({ createdAt: -1 });
+      query = query.order('created_at', { ascending: false });
     }
 
-    res.json(appointments);
+    const { data: rawAppointments, error } = await query;
+
+    if (error) {
+      return res.status(500).json({ message: 'Error fetching appointments: ' + error.message });
+    }
+
+    const enriched = await enrichAppointments(rawAppointments || []);
+    res.json(enriched);
   } catch (error) {
     console.error('Fetch appointments error:', error.message);
     res.status(500).json({ message: 'Server error fetching appointments' });
   }
-});
+};
+
+router.get('/my-bookings', protect, fetchUserAppointments);
+router.get('/', protect, fetchUserAppointments);
 
 /**
  * @route   GET /api/appointments/admin/all
@@ -122,11 +185,17 @@ router.get('/', protect, async (req, res) => {
  */
 router.get('/admin/all', protect, authorize('admin'), async (req, res) => {
   try {
-    const appointments = await Appointment.find()
-      .populate('clientId', 'name email')
-      .populate('lawyerId', 'name email practiceArea consultationFee')
-      .sort({ createdAt: -1 });
-    res.json(appointments);
+    const { data: rawAppointments, error } = await supabase
+      .from('appointments')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return res.status(500).json({ message: 'Error fetching admin appointments: ' + error.message });
+    }
+
+    const enriched = await enrichAppointments(rawAppointments || []);
+    res.json(enriched);
   } catch (error) {
     console.error('Admin fetch appointments error:', error.message);
     res.status(500).json({ message: 'Server error fetching admin appointments' });
@@ -140,29 +209,35 @@ router.get('/admin/all', protect, authorize('admin'), async (req, res) => {
  */
 router.get('/:id', protect, async (req, res) => {
   try {
-    const appointment = await Appointment.findById(req.params.id)
-      .populate('clientId', 'name email profilePic')
-      .populate('lawyerId', 'name email practiceArea barNumber consultationFee profilePic');
+    const { data: rawAppt, error: apptErr } = await supabase
+      .from('appointments')
+      .select('*')
+      .eq('id', req.params.id)
+      .single();
 
-    if (!appointment) {
+    if (apptErr || !rawAppt) {
       return res.status(404).json({ message: 'Appointment not found' });
     }
 
-    // Verify authorized access
-    const isClient = appointment.clientId._id.toString() === req.user._id.toString();
-    const isLawyer = appointment.lawyerId._id.toString() === req.user._id.toString();
+    const [appointment] = await enrichAppointments([rawAppt]);
+
+    const isClient = (appointment.client_id === req.user._id) || (appointment.clientId?._id === req.user._id) || (appointment.client?._id === req.user._id);
+    const isLawyer = (appointment.lawyer_id === req.user._id) || (appointment.lawyerId?._id === req.user._id) || (appointment.lawyer?._id === req.user._id);
     const isAdmin = req.user.role === 'admin';
 
     if (!isClient && !isLawyer && !isAdmin) {
       return res.status(403).json({ message: 'Not authorized to view this appointment.' });
     }
 
-    // Include legalOpinion if it exists
-    const legalOpinion = await LegalOpinion.findOne({ appointmentId: appointment._id });
+    const { data: rawOpinion } = await supabase
+      .from('legal_opinions')
+      .select('*')
+      .eq('appointment_id', appointment.id)
+      .maybeSingle();
 
     res.json({
       appointment,
-      legalOpinion
+      legalOpinion: rawOpinion ? mapLegalOpinion(rawOpinion) : null
     });
   } catch (error) {
     console.error('Fetch appointment detail error:', error.message);
@@ -183,55 +258,81 @@ router.put('/:id/status', protect, async (req, res) => {
   }
 
   try {
-    const appointment = await Appointment.findById(req.params.id);
-    if (!appointment) {
+    const { data: appt, error: findErr } = await supabase
+      .from('appointments')
+      .select('*')
+      .eq('id', req.params.id)
+      .single();
+
+    if (findErr || !appt) {
       return res.status(404).json({ message: 'Appointment not found' });
     }
 
-    // Role-based status transition checks
     if (req.user.role === 'client') {
-      if (appointment.clientId.toString() !== req.user._id.toString()) {
+      if (appt.client_id !== req.user._id) {
         return res.status(403).json({ message: 'Not authorized.' });
       }
-      // Clients can only cancel
       if (status !== 'cancelled') {
         return res.status(403).json({ message: 'Clients can only cancel appointments.' });
       }
     } else if (req.user.role === 'lawyer') {
-      if (appointment.lawyerId.toString() !== req.user._id.toString()) {
+      if (appt.lawyer_id !== req.user._id) {
         return res.status(403).json({ message: 'Not authorized.' });
       }
     } else if (req.user.role !== 'admin') {
       return res.status(403).json({ message: 'Not authorized.' });
     }
 
-    appointment.status = status;
+    const updates = { status };
     if (cancellationReason) {
-      appointment.cancellationReason = cancellationReason;
+      updates.cancellation_reason = cancellationReason;
     }
 
-    // Handle slot release if status is rejected or cancelled
-    if (['rejected', 'cancelled'].includes(appointment.status)) {
-      await Slot.findByIdAndUpdate(appointment.slotId, { status: 'available' });
+    // Release slot if rejected or cancelled
+    if (['rejected', 'cancelled'].includes(status)) {
+      await supabase
+        .from('slots')
+        .update({ status: 'available' })
+        .eq('id', appt.slot_id);
 
       // Send cancellation emails
-      const client = await User.findById(appointment.clientId);
-      const lawyer = await User.findById(appointment.lawyerId);
+      const { data: client } = await supabase.from('profiles').select('*').eq('id', appt.client_id).single();
+      const { data: lawyer } = await supabase.from('profiles').select('*').eq('id', appt.lawyer_id).single();
       if (client && lawyer) {
-        await emailService.sendCancellationNotification(
-          client.email,
-          client.name,
-          lawyer.name,
-          appointment.date,
-          appointment.startTime,
-          cancellationReason || 'Cancelled by practitioner/client',
-          appointment.paymentStatus === 'refunded'
-        );
+        let clientEmail = client.email;
+        if (!clientEmail) {
+          try {
+            const { data: authUser } = await supabase.auth.admin.getUserById(client.id);
+            clientEmail = authUser?.user?.email;
+          } catch (_) {}
+        }
+        if (clientEmail) {
+          emailService.sendCancellationNotification(
+            clientEmail,
+            client.name,
+            lawyer.name,
+            appt.date,
+            appt.start_time,
+            cancellationReason || 'Cancelled by practitioner/client',
+            appt.payment_status === 'refunded'
+          ).catch(err => console.error('Cancellation email error:', err.message));
+        }
       }
     }
 
-    await appointment.save();
-    res.json(appointment);
+    const { data: updatedAppt, error: updateErr } = await supabase
+      .from('appointments')
+      .update(updates)
+      .eq('id', req.params.id)
+      .select('*')
+      .single();
+
+    if (updateErr) {
+      return res.status(500).json({ message: 'Error updating status: ' + updateErr.message });
+    }
+
+    const [enriched] = await enrichAppointments([updatedAppt]);
+    res.json(enriched);
   } catch (error) {
     console.error('Update appointment status error:', error.message);
     res.status(500).json({ message: 'Server error updating appointment status' });
@@ -251,57 +352,103 @@ router.post('/:id/legalOpinion', protect, authorize('lawyer'), async (req, res) 
   }
 
   try {
-    const appointment = await Appointment.findById(req.params.id);
-    if (!appointment) {
+    const { data: appt, error: findErr } = await supabase
+      .from('appointments')
+      .select('*')
+      .eq('id', req.params.id)
+      .single();
+
+    if (findErr || !appt) {
       return res.status(404).json({ message: 'Appointment not found.' });
     }
 
-    if (appointment.lawyerId.toString() !== req.user._id.toString()) {
+    if (appt.lawyer_id !== req.user._id) {
       return res.status(403).json({ message: 'Not authorized. You are not the lawyer for this appointment.' });
     }
 
-    // Create legalOpinion
-    const legalOpinion = await LegalOpinion.create({
-      appointmentId: appointment._id,
-      clientId: appointment.clientId,
-      lawyerId: req.user._id,
-      legalAssessment,
-      recommendations,
-      notes: notes || ''
-    });
+    // Insert legalOpinion
+    const { data: legalOpinion, error: opErr } = await supabase
+      .from('legal_opinions')
+      .insert({
+        appointment_id: appt.id,
+        client_id: appt.client_id,
+        lawyer_id: req.user._id,
+        legal_assessment: legalAssessment,
+        recommendations,
+        notes: notes || ''
+      })
+      .select('*')
+      .single();
 
-    // Update appointment status to completed
-    appointment.status = 'completed';
-
-    // Fetch chat messages for AI summaries
-    const chatHistory = await Message.find({ appointmentId: appointment._id }).sort({ createdAt: 1 });
-
-    // Generate AI summary and follow-up
-    console.log('🤖 Invoking AI to generate consultation summary and follow-up reminders...');
-    const summary = await aiService.generateConsultationSummary(chatHistory, legalOpinion);
-    const followUp = await aiService.generateFollowUpReminder(chatHistory, legalOpinion);
-
-    appointment.aiSummary = summary;
-    appointment.followUpReminder = followUp;
-
-    // Credit Lawyer earnings (consultation fee)
-    const lawyer = await User.findById(req.user._id);
-    if (lawyer) {
-      lawyer.earnings = (lawyer.earnings || 0) + (lawyer.consultationFee || 0);
-      await lawyer.save();
+    if (opErr) {
+      return res.status(500).json({ message: 'Error creating legal opinion: ' + opErr.message });
     }
 
-    await appointment.save();
+    // Fetch chat history for AI summary
+    const { data: rawMessages } = await supabase
+      .from('messages')
+      .select('*')
+      .eq('appointment_id', appt.id)
+      .order('created_at', { ascending: true });
 
-    // Send notification emails
-    const client = await User.findById(appointment.clientId);
-    if (client && lawyer) {
-      await emailService.sendLegalOpinionReadyNotification(client.email, client.name, lawyer.name);
+    const chatHistory = (rawMessages || []).map(mapMessage);
+
+    let summary = '';
+    let followUp = '';
+    try {
+      console.log('🤖 Invoking AI to generate consultation summary and follow-up reminders...');
+      summary = await aiService.generateConsultationSummary(chatHistory, legalOpinion);
+      followUp = await aiService.generateFollowUpReminder(chatHistory, legalOpinion);
+    } catch (e) {
+      console.warn('AI summary generation warning:', e.message);
+    }
+
+    // Update appointment status to completed and save AI summaries
+    await supabase
+      .from('appointments')
+      .update({
+        status: 'completed',
+        ai_summary: summary,
+        follow_up_reminder: followUp
+      })
+      .eq('id', appt.id);
+
+    // Credit lawyer earnings
+    const { data: lawyerProfile } = await supabase
+      .from('profiles')
+      .select('earnings, consultation_fee')
+      .eq('id', req.user._id)
+      .single();
+
+    if (lawyerProfile) {
+      const currentEarnings = lawyerProfile.earnings || 0;
+      const fee = lawyerProfile.consultation_fee || 1000;
+      await supabase
+        .from('profiles')
+        .update({ earnings: currentEarnings + fee })
+        .eq('id', req.user._id);
+    }
+
+    // Send notification email to client
+    const { data: clientProfile } = await supabase.from('profiles').select('*').eq('id', appt.client_id).single();
+    if (clientProfile) {
+      let clientEmail = clientProfile.email;
+      if (!clientEmail) {
+        try {
+          const { data: authUser } = await supabase.auth.admin.getUserById(clientProfile.id);
+          clientEmail = authUser?.user?.email;
+        } catch (_) {}
+      }
+      if (clientEmail) {
+        emailService.sendLegalOpinionReadyNotification(clientEmail, clientProfile.name, req.user.name).catch(err => {
+          console.error('Email notification error:', err.message);
+        });
+      }
     }
 
     res.status(201).json({
       message: 'Legal opinion submitted and appointment marked as completed.',
-      legalOpinion,
+      legalOpinion: mapLegalOpinion(legalOpinion),
       aiSummary: summary,
       followUpReminder: followUp
     });
@@ -311,6 +458,23 @@ router.post('/:id/legalOpinion', protect, authorize('lawyer'), async (req, res) 
   }
 });
 
+// Helper for verifying user from header or query param token for PDF downloads
+async function resolveUserFromReq(req) {
+  if (req.user) return req.user;
+  const token = req.query.token || (req.headers.authorization && req.headers.authorization.split(' ')[1]);
+  if (!token) return null;
+
+  try {
+    const { data: authData } = await supabase.auth.getUser(token);
+    if (authData?.user) {
+      const { data: profile } = await supabase.from('profiles').select('*').eq('id', authData.user.id).single();
+      if (profile) return mapProfile(profile, authData.user.email);
+    }
+  } catch (_) {}
+
+  return null;
+}
+
 /**
  * @route   GET /api/appointments/:id/legalOpinion/pdf
  * @desc    Download legal opinion as PDF
@@ -318,47 +482,51 @@ router.post('/:id/legalOpinion', protect, authorize('lawyer'), async (req, res) 
  */
 router.get('/:id/legalOpinion/pdf', async (req, res) => {
   try {
-    let user = req.user;
-    // Support query param token for direct tab opens
-    if (!user && req.query.token) {
-      const jwt = require('jsonwebtoken');
-      try {
-        const decoded = jwt.verify(req.query.token, process.env.JWT_SECRET || 'super_secret_key_lawwise_123!@#');
-        user = await User.findById(decoded.id);
-      } catch (err) {
-        return res.status(401).json({ message: 'Invalid authentication token in query' });
-      }
-    }
-
+    const user = await resolveUserFromReq(req);
     if (!user) {
       return res.status(401).json({ message: 'Authentication required' });
     }
 
-    const appointment = await Appointment.findById(req.params.id);
-    if (!appointment) {
+    const { data: rawAppt, error: apptErr } = await supabase
+      .from('appointments')
+      .select('*')
+      .eq('id', req.params.id)
+      .single();
+
+    if (apptErr || !rawAppt) {
       return res.status(404).json({ message: 'Appointment not found.' });
     }
 
-    const isClient = appointment.clientId.toString() === user._id.toString();
-    const isLawyer = appointment.lawyerId.toString() === user._id.toString();
+    const isClient = rawAppt.client_id === user._id;
+    const isLawyer = rawAppt.lawyer_id === user._id;
     const isAdmin = user.role === 'admin';
 
     if (!isClient && !isLawyer && !isAdmin) {
       return res.status(403).json({ message: 'Not authorized to download this legal opinion.' });
     }
 
-    const legalOpinion = await LegalOpinion.findOne({ appointmentId: appointment._id });
-    if (!legalOpinion) {
+    const { data: rawOpinion } = await supabase
+      .from('legal_opinions')
+      .select('*')
+      .eq('appointment_id', rawAppt.id)
+      .maybeSingle();
+
+    if (!rawOpinion) {
       return res.status(404).json({ message: 'Legal opinion not found.' });
     }
 
-    const client = await User.findById(appointment.clientId);
-    const lawyer = await User.findById(appointment.lawyerId);
+    const { data: clientRow } = await supabase.from('profiles').select('*').eq('id', rawAppt.client_id).single();
+    const { data: lawyerRow } = await supabase.from('profiles').select('*').eq('id', rawAppt.lawyer_id).single();
+
+    const client = mapProfile(clientRow);
+    const lawyer = mapProfile(lawyerRow);
+    const appointment = mapAppointment({ ...rawAppt, client, lawyer });
+    const legalOpinion = mapLegalOpinion(rawOpinion);
 
     const pdfBuffer = await pdfService.generateLegalOpinionPDF(legalOpinion, appointment, lawyer, client);
 
     res.contentType('application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename=legalOpinion_${appointment._id.toString().slice(-6)}.pdf`);
+    res.setHeader('Content-Disposition', `attachment; filename=legalOpinion_${rawAppt.id.slice(-6)}.pdf`);
     res.send(pdfBuffer);
   } catch (error) {
     console.error('PDF Download Error:', error.message);
@@ -373,42 +541,40 @@ router.get('/:id/legalOpinion/pdf', async (req, res) => {
  */
 router.get('/:id/invoice/pdf', async (req, res) => {
   try {
-    let user = req.user;
-    if (!user && req.query.token) {
-      const jwt = require('jsonwebtoken');
-      try {
-        const decoded = jwt.verify(req.query.token, process.env.JWT_SECRET || 'super_secret_key_lawwise_123!@#');
-        user = await User.findById(decoded.id);
-      } catch (err) {
-        return res.status(401).json({ message: 'Invalid authentication token in query' });
-      }
-    }
-
+    const user = await resolveUserFromReq(req);
     if (!user) {
       return res.status(401).json({ message: 'Authentication required' });
     }
 
-    const appointment = await Appointment.findById(req.params.id);
-    if (!appointment) {
+    const { data: rawAppt, error: apptErr } = await supabase
+      .from('appointments')
+      .select('*')
+      .eq('id', req.params.id)
+      .single();
+
+    if (apptErr || !rawAppt) {
       return res.status(404).json({ message: 'Appointment not found.' });
     }
 
-    // Verify authorized access
-    const isClient = appointment.clientId.toString() === user._id.toString();
-    const isLawyer = appointment.lawyerId.toString() === user._id.toString();
+    const isClient = rawAppt.client_id === user._id;
+    const isLawyer = rawAppt.lawyer_id === user._id;
     const isAdmin = user.role === 'admin';
 
     if (!isClient && !isLawyer && !isAdmin) {
       return res.status(403).json({ message: 'Not authorized to download this invoice.' });
     }
 
-    const client = await User.findById(appointment.clientId);
-    const lawyer = await User.findById(appointment.lawyerId);
+    const { data: clientRow } = await supabase.from('profiles').select('*').eq('id', rawAppt.client_id).single();
+    const { data: lawyerRow } = await supabase.from('profiles').select('*').eq('id', rawAppt.lawyer_id).single();
+
+    const client = mapProfile(clientRow);
+    const lawyer = mapProfile(lawyerRow);
+    const appointment = mapAppointment({ ...rawAppt, client, lawyer });
 
     const pdfBuffer = await pdfService.generateInvoicePDF(appointment, lawyer, client);
 
     res.contentType('application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename=invoice_${appointment._id.toString().slice(-6)}.pdf`);
+    res.setHeader('Content-Disposition', `attachment; filename=invoice_${rawAppt.id.slice(-6)}.pdf`);
     res.send(pdfBuffer);
   } catch (error) {
     console.error('Invoice PDF Download Error:', error.message);

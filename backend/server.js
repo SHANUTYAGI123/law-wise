@@ -1,10 +1,9 @@
-require('dotenv').config(); // Trigger nodemon reload - port cleared
+require('dotenv').config();
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
-const mongoose = require('mongoose');
 const cors = require('cors');
-const Message = require('./models/Message');
+const { supabase, mapMessage } = require('./lib/supabase');
 
 const authRoutes = require('./routes/authRoutes');
 const lawyerRoutes = require('./routes/lawyerRoutes');
@@ -39,12 +38,28 @@ app.use('/api/appointments', appointmentRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/reports', reportRoutes);
 
-// Health Check
-app.get('/health', (req, res) => {
-  res.json({ status: 'healthy', database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected' });
-});
+// Health Check (accessible at both /health and /api/health)
+const healthHandler = async (req, res) => {
+  let dbStatus = 'disconnected';
+  try {
+    const { error } = await supabase.from('profiles').select('id').limit(1);
+    dbStatus = error ? `error: ${error.message}` : 'connected';
+  } catch (e) {
+    dbStatus = 'disconnected';
+  }
+  res.json({
+    status: 'healthy',
+    database: dbStatus,
+    engine: 'supabase-postgresql',
+    uptime: process.uptime(),
+    timestamp: new Date().toISOString()
+  });
+};
 
-// Configure Socket.io for Consultation Rooms (normalize trailing slashes)
+app.get('/health', healthHandler);
+app.get('/api/health', healthHandler);
+
+// Configure Socket.io for Consultation Rooms
 const io = new Server(server, {
   cors: {
     origin: frontendOrigin,
@@ -61,10 +76,17 @@ io.on('connection', (socket) => {
     socket.join(appointmentId);
     console.log(`👤 User [${userId}] joined room: [${appointmentId}]`);
     
-    // Send previous message logs to user
+    // Send previous message logs to user from Supabase messages table
     try {
-      const chatHistory = await Message.find({ appointmentId }).sort({ createdAt: 1 });
-      socket.emit('chat_history', chatHistory);
+      const { data: chatHistory, error } = await supabase
+        .from('messages')
+        .select('*')
+        .eq('appointment_id', appointmentId)
+        .order('created_at', { ascending: true });
+
+      if (!error && chatHistory) {
+        socket.emit('chat_history', chatHistory.map(mapMessage));
+      }
     } catch (error) {
       console.error('Error fetching chat history on join:', error.message);
     }
@@ -76,16 +98,26 @@ io.on('connection', (socket) => {
       if (!appointmentId || !senderId) return;
       if (!content && !image) return;
 
-      // Persist message to database
-      const newMessage = await Message.create({
-        appointmentId,
-        senderId,
-        content: content || '',
-        image: image || ''
-      });
+      // Persist message to Supabase database
+      const { data: newMessage, error } = await supabase
+        .from('messages')
+        .insert({
+          appointment_id: appointmentId,
+          sender_id: senderId,
+          content: content || '',
+          image: image || ''
+        })
+        .select('*')
+        .single();
 
+      if (error) {
+        console.error('Error saving message in Supabase:', error.message);
+        return;
+      }
+
+      const formatted = mapMessage(newMessage);
       // Broadcast message to everyone in the room
-      io.to(appointmentId).emit('receive_message', newMessage);
+      io.to(appointmentId).emit('receive_message', formatted);
       console.log(`💬 Msg from ${senderId} in room ${appointmentId}`);
     } catch (error) {
       console.error('Error saving or broadcasting message:', error.message);
@@ -102,34 +134,21 @@ io.on('connection', (socket) => {
   });
 });
 
-// Connect to MongoDB & Start Server
+// Start Server
 const PORT = process.env.PORT || 5050;
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/lawwise';
-
-mongoose.connect(MONGODB_URI)
-  .then(() => {
-    console.log('📦 Connected to MongoDB database successfully.');
-    server.listen(PORT, () => {
-      console.log(`🚀 LawWise server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
-    });
-  })
-  .catch((err) => {
-    console.error('❌ Database connection failed:', err.message);
-    process.exit(1);
-  });
+server.listen(PORT, () => {
+  console.log(`🚀 LawWise server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
+  console.log(`⚡ Connected to Supabase Engine.`);
+});
 
 // Graceful shutdown handling
 const gracefulShutdown = (signal) => {
-  console.log(`\n👋 ${signal} received. Closing HTTP server and database connection...`);
+  console.log(`\n👋 ${signal} received. Closing HTTP server...`);
   server.close(() => {
     console.log('🚀 HTTP server closed.');
-    mongoose.connection.close(false, () => {
-      console.log('📦 MongoDB connection closed.');
-      process.exit(0);
-    });
+    process.exit(0);
   });
 
-  // Force exit after 3 seconds if not closed cleanly
   setTimeout(() => {
     console.error('⚠️ Forcefully shutting down after timeout.');
     process.exit(1);
@@ -141,9 +160,6 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.once('SIGUSR2', () => {
   console.log('\n👋 nodemon restart signal (SIGUSR2) received. Closing connections...');
   server.close(() => {
-    mongoose.connection.close(false, () => {
-      process.kill(process.pid, 'SIGUSR2');
-    });
+    process.kill(process.pid, 'SIGUSR2');
   });
 });
-

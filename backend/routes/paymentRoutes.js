@@ -2,9 +2,7 @@ const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
 const Razorpay = require('razorpay');
-const Appointment = require('../models/Appointment');
-const Slot = require('../models/Slot');
-const User = require('../models/User');
+const { supabase, mapAppointment, mapProfile } = require('../lib/supabase');
 const { protect } = require('../middleware/auth');
 const { authorize } = require('../middleware/role');
 const emailService = require('../services/emailService');
@@ -31,24 +29,37 @@ router.post('/create-order', protect, authorize('client'), async (req, res) => {
   }
 
   try {
-    const appointment = await Appointment.findById(appointmentId);
-    if (!appointment) {
+    const { data: appointment, error: apptErr } = await supabase
+      .from('appointments')
+      .select('*')
+      .eq('id', appointmentId)
+      .single();
+
+    if (apptErr || !appointment) {
       return res.status(404).json({ message: 'Appointment not found' });
     }
 
-    if (appointment.clientId.toString() !== req.user._id.toString()) {
+    if (appointment.client_id !== req.user._id) {
       return res.status(403).json({ message: 'Not authorized. You are not the client for this appointment.' });
     }
 
-    const lawyer = await User.findById(appointment.lawyerId);
-    const fee = lawyer ? (lawyer.consultationFee || 500) : 500; // default 500 INR
+    const { data: lawyer } = await supabase
+      .from('profiles')
+      .select('consultation_fee')
+      .eq('id', appointment.lawyer_id)
+      .single();
+
+    const fee = lawyer?.consultation_fee || 1000;
 
     if (!razorpayInstance) {
       // Mock Sandbox Mode
       console.log('💳 Razorpay keys missing. Initializing Mock Sandbox Payment Order.');
       const mockOrderId = `order_mock_${crypto.randomBytes(8).toString('hex')}`;
-      appointment.paymentId = mockOrderId;
-      await appointment.save();
+      
+      await supabase
+        .from('appointments')
+        .update({ payment_id: mockOrderId })
+        .eq('id', appointment.id);
 
       return res.json({
         isMock: true,
@@ -61,14 +72,17 @@ router.post('/create-order', protect, authorize('client'), async (req, res) => {
 
     // Real Razorpay Order
     const options = {
-      amount: fee * 100, // amount in paisa
+      amount: fee * 100, // paisa
       currency: 'INR',
       receipt: appointmentId.toString()
     };
 
     const order = await razorpayInstance.orders.create(options);
-    appointment.paymentId = order.id;
-    await appointment.save();
+
+    await supabase
+      .from('appointments')
+      .update({ payment_id: order.id })
+      .eq('id', appointment.id);
 
     res.json({
       isMock: false,
@@ -102,40 +116,66 @@ router.post('/verify', protect, authorize('client'), async (req, res) => {
   }
 
   try {
-    const appointment = await Appointment.findById(appointmentId);
-    if (!appointment) {
+    const { data: appointment, error: apptErr } = await supabase
+      .from('appointments')
+      .select('*')
+      .eq('id', appointmentId)
+      .single();
+
+    if (apptErr || !appointment) {
       return res.status(404).json({ message: 'Appointment not found' });
     }
 
-    const lawyer = await User.findById(appointment.lawyerId);
-    const client = await User.findById(appointment.clientId) || req.user;
+    const { data: lawyerRow } = await supabase.from('profiles').select('*').eq('id', appointment.lawyer_id).single();
+    const { data: clientRow } = await supabase.from('profiles').select('*').eq('id', appointment.client_id).single();
+
+    const lawyer = mapProfile(lawyerRow);
+    const client = mapProfile(clientRow) || req.user;
 
     // Check if simulating mock success
     if (!razorpayInstance || simulateSuccess) {
       if (simulateSuccess) {
-        appointment.paymentStatus = 'paid';
-        appointment.status = 'accepted'; // Auto-accept on successful payment in mock mode
-        await appointment.save();
+        await supabase
+          .from('appointments')
+          .update({
+            payment_status: 'paid',
+            status: 'accepted'
+          })
+          .eq('id', appointmentId);
 
         // Send confirmation emails (non-blocking)
-        console.log(`📧 Booking confirmed in Mock Mode. Dispatching email alerts to ${client.email} and ${lawyer.email}`);
-        emailService.sendClientBookingAndPaymentNotification(
-          client.email, 
-          client.name, 
-          lawyer.name, 
-          appointment.date, 
-          appointment.startTime,
-          lawyer.consultationFee || 500
-        ).catch(err => console.error('Error sending client booking notification:', err.message));
+        console.log(`📧 Booking confirmed in Mock Mode. Dispatching email alerts to ${client.email || req.user.email}`);
+        
+        let clientEmail = client.email || req.user.email;
+        let lawyerEmail = lawyer?.email;
+        if (!lawyerEmail && lawyer?.id) {
+          try {
+            const { data: authLawyer } = await supabase.auth.admin.getUserById(lawyer.id);
+            lawyerEmail = authLawyer?.user?.email;
+          } catch (_) {}
+        }
 
-        emailService.sendLawyerBookingAndPaymentNotification(
-          lawyer.email,
-          lawyer.name,
-          client.name,
-          appointment.date,
-          appointment.startTime,
-          lawyer.consultationFee || 500
-        ).catch(err => console.error('Error sending lawyer booking notification:', err.message));
+        if (clientEmail) {
+          emailService.sendClientBookingAndPaymentNotification(
+            clientEmail, 
+            client.name || req.user.name, 
+            lawyer?.name || 'Advocate', 
+            appointment.date, 
+            appointment.start_time,
+            lawyer?.consultationFee || 1000
+          ).catch(err => console.error('Error sending client booking notification:', err.message));
+        }
+
+        if (lawyerEmail) {
+          emailService.sendLawyerBookingAndPaymentNotification(
+            lawyerEmail,
+            lawyer?.name || 'Advocate',
+            client.name || req.user.name,
+            appointment.date,
+            appointment.start_time,
+            lawyer?.consultationFee || 1000
+          ).catch(err => console.error('Error sending lawyer booking notification:', err.message));
+        }
 
         return res.json({ success: true, message: 'Mock payment verified successfully.' });
       } else {
@@ -155,28 +195,44 @@ router.post('/verify', protect, authorize('client'), async (req, res) => {
       .digest('hex');
 
     if (expectedSignature === razorpay_signature) {
-      appointment.paymentStatus = 'paid';
-      appointment.status = 'accepted'; // Auto-accept on successful payment
-      await appointment.save();
+      await supabase
+        .from('appointments')
+        .update({
+          payment_status: 'paid',
+          status: 'accepted'
+        })
+        .eq('id', appointmentId);
 
-      // Send confirmation emails (non-blocking)
-      emailService.sendClientBookingAndPaymentNotification(
-        client.email, 
-        client.name, 
-        lawyer.name, 
-        appointment.date, 
-        appointment.startTime,
-        lawyer.consultationFee || 500
-      ).catch(err => console.error('Error sending client booking notification:', err.message));
+      let clientEmail = client.email || req.user.email;
+      let lawyerEmail = lawyer?.email;
+      if (!lawyerEmail && lawyer?.id) {
+        try {
+          const { data: authLawyer } = await supabase.auth.admin.getUserById(lawyer.id);
+          lawyerEmail = authLawyer?.user?.email;
+        } catch (_) {}
+      }
 
-      emailService.sendLawyerBookingAndPaymentNotification(
-        lawyer.email, 
-        lawyer.name, 
-        client.name, 
-        appointment.date, 
-        appointment.startTime,
-        lawyer.consultationFee || 500
-      ).catch(err => console.error('Error sending lawyer booking notification:', err.message));
+      if (clientEmail) {
+        emailService.sendClientBookingAndPaymentNotification(
+          clientEmail, 
+          client.name || req.user.name, 
+          lawyer?.name || 'Advocate', 
+          appointment.date, 
+          appointment.start_time,
+          lawyer?.consultationFee || 1000
+        ).catch(err => console.error('Error sending client booking notification:', err.message));
+      }
+
+      if (lawyerEmail) {
+        emailService.sendLawyerBookingAndPaymentNotification(
+          lawyerEmail, 
+          lawyer?.name || 'Advocate', 
+          client.name || req.user.name, 
+          appointment.date, 
+          appointment.start_time,
+          lawyer?.consultationFee || 1000
+        ).catch(err => console.error('Error sending lawyer booking notification:', err.message));
+      }
 
       res.json({ success: true, message: 'Payment verified and appointment confirmed.' });
     } else {
@@ -201,26 +257,34 @@ router.post('/refund', protect, authorize('admin'), async (req, res) => {
   }
 
   try {
-    const appointment = await Appointment.findById(appointmentId);
-    if (!appointment) {
+    const { data: appointment, error: apptErr } = await supabase
+      .from('appointments')
+      .select('*')
+      .eq('id', appointmentId)
+      .single();
+
+    if (apptErr || !appointment) {
       return res.status(404).json({ message: 'Appointment not found' });
     }
 
-    if (appointment.paymentStatus !== 'paid' && appointment.status !== 'cancelled') {
+    if (appointment.payment_status !== 'paid' && appointment.status !== 'cancelled') {
       return res.status(400).json({ message: 'Only paid and cancelled appointments can be refunded.' });
     }
 
-    const lawyer = await User.findById(appointment.lawyerId);
-    const client = await User.findById(appointment.clientId);
+    const { data: lawyerRow } = await supabase.from('profiles').select('*').eq('id', appointment.lawyer_id).single();
+    const { data: clientRow } = await supabase.from('profiles').select('*').eq('id', appointment.client_id).single();
 
-    // Call Razorpay refund API if instance is active
-    if (razorpayInstance && appointment.paymentId && !appointment.paymentId.startsWith('order_mock_')) {
+    const lawyer = mapProfile(lawyerRow);
+    const client = mapProfile(clientRow);
+
+    // Call Razorpay refund API if instance is active and not mock
+    if (razorpayInstance && appointment.payment_id && !appointment.payment_id.startsWith('order_mock_')) {
       try {
-        const payments = await razorpayInstance.orders.fetchPayments(appointment.paymentId);
+        const payments = await razorpayInstance.orders.fetchPayments(appointment.payment_id);
         if (payments && payments.items && payments.items.length > 0) {
           const actualPaymentId = payments.items[0].id;
           await razorpayInstance.payments.refund(actualPaymentId, {
-            amount: (lawyer ? lawyer.consultationFee : 500) * 100,
+            amount: (lawyer ? lawyer.consultationFee : 1000) * 100,
             notes: { reason: 'Admin approved cancellation refund' }
           });
         }
@@ -231,27 +295,47 @@ router.post('/refund', protect, authorize('admin'), async (req, res) => {
     }
 
     // Update DB status
-    appointment.paymentStatus = 'refunded';
-    appointment.status = 'cancelled';
-    await appointment.save();
+    const { data: updatedAppt } = await supabase
+      .from('appointments')
+      .update({
+        payment_status: 'refunded',
+        status: 'cancelled'
+      })
+      .eq('id', appointmentId)
+      .select('*')
+      .single();
 
     // Release slot back to available
-    await Slot.findByIdAndUpdate(appointment.slotId, { status: 'available' });
-
-    // Notify user
-    if (client && lawyer) {
-      await emailService.sendCancellationNotification(
-        client.email,
-        client.name,
-        lawyer.name,
-        appointment.date,
-        appointment.startTime,
-        'Admin approved refund request',
-        true // marked as refunded
-      );
+    if (appointment.slot_id) {
+      await supabase
+        .from('slots')
+        .update({ status: 'available' })
+        .eq('id', appointment.slot_id);
     }
 
-    res.json({ message: 'Refund processed successfully.', appointment });
+    // Notify client via email
+    if (client && lawyer) {
+      let clientEmail = client.email;
+      if (!clientEmail) {
+        try {
+          const { data: authUser } = await supabase.auth.admin.getUserById(client.id);
+          clientEmail = authUser?.user?.email;
+        } catch (_) {}
+      }
+      if (clientEmail) {
+        await emailService.sendCancellationNotification(
+          clientEmail,
+          client.name,
+          lawyer.name,
+          appointment.date,
+          appointment.start_time,
+          'Admin approved refund request',
+          true
+        ).catch(err => console.error('Refund email error:', err.message));
+      }
+    }
+
+    res.json({ message: 'Refund processed successfully.', appointment: mapAppointment(updatedAppt) });
   } catch (error) {
     console.error('Refund processing error:', error.message);
     res.status(500).json({ message: 'Server error processing refund' });
@@ -283,14 +367,15 @@ router.post('/webhook', async (req, res) => {
     try {
       if (event === 'refund.processed') {
         const orderId = req.body.payload.payment.entity.order_id;
-        const appointment = await Appointment.findOne({ paymentId: orderId });
+        await supabase
+          .from('appointments')
+          .update({
+            payment_status: 'refunded',
+            status: 'cancelled'
+          })
+          .eq('payment_id', orderId);
         
-        if (appointment) {
-          appointment.paymentStatus = 'refunded';
-          appointment.status = 'cancelled';
-          await appointment.save();
-          console.log(`Appointment ${appointment._id} successfully updated to REFUNDED via webhook.`);
-        }
+        console.log(`Appointment with paymentId ${orderId} successfully updated to REFUNDED via webhook.`);
       }
     } catch (err) {
       console.error('Error handling webhook event:', err.message);

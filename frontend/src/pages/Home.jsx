@@ -94,80 +94,21 @@ export default function Home({ API_URL }) {
       if (language) url += `language=${encodeURIComponent(language)}&`;
       if (maxFee) url += `maxFee=${maxFee}&`;
 
-      // Since we need token to fetch lawyers list (per route design)
-      // If user is not logged in, we can fetch public approved lawyers. The endpoint protect middleware protects GET /api/lawyers.
-      // So if not logged in, we will show a mock preview of lawyers, or redirect to login.
-      // To make the website fully explorable without logging in, we can let user see lawyers. Let's make GET /api/lawyers public!
-      // Wait, is GET /api/lawyers protected? Yes, we added `protect` middleware in the route.
-      // Let's modify the route so that GET /api/lawyers is public, allowing guests to browse lawyers! This is standard and beautiful.
-      // For now, let's pass token if it exists. If not, we fetch but handle the error by showing mock lawyer profiles so the page is never blank!
-      // Showing realistic fallback mock data is a great design practice.
-      
-      const headers = {};
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      } else {
-        // Fallback to mock data for guest view, or fetch if server allows it. Let's do both.
-      }
-
+      const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
       const res = await fetch(url, { headers });
       if (res.ok) {
         const data = await res.json();
-        setLawyers(data);
+        setLawyers(Array.isArray(data) ? data : []);
       } else {
-        // Mock fallback if unauthenticated to let guests test the UI
-        setLawyers(getMockLawyers());
+        setLawyers([]);
       }
     } catch (err) {
       console.error('Fetch lawyers error:', err);
-      setLawyers(getMockLawyers());
+      setLawyers([]);
     } finally {
       setLoadingLawyers(false);
     }
   };
-
-  const getMockLawyers = () => [
-    {
-      _id: 'doc1',
-      name: 'Sarah Jenkins',
-      practiceArea: 'Criminal Lawyer',
-      experience: 8,
-      rating: 4.8,
-      languages: ['English', 'Spanish'],
-      consultationFee: 600,
-      profilePic: ''
-    },
-    {
-      _id: 'doc2',
-      name: 'Rajesh Kumar',
-      practiceArea: 'Corporate Lawyer',
-      experience: 15,
-      rating: 4.9,
-      languages: ['English', 'Hindi'],
-      consultationFee: 1000,
-      profilePic: ''
-    },
-    {
-      _id: 'doc3',
-      name: 'Elena Rostova',
-      practiceArea: 'General Practice',
-      experience: 6,
-      rating: 4.7,
-      languages: ['English', 'Russian'],
-      consultationFee: 400,
-      profilePic: ''
-    },
-    {
-      _id: 'doc4',
-      name: 'Michael Chang',
-      practiceArea: 'Family Law',
-      experience: 12,
-      rating: 4.9,
-      languages: ['English', 'Mandarin'],
-      consultationFee: 700,
-      profilePic: ''
-    }
-  ];
 
   // Run AI Case Analysiser
   const handleCaseCheck = async (e) => {
@@ -225,31 +166,20 @@ export default function Home({ API_URL }) {
     setBookingSuccess(false);
 
     try {
-      const res = await fetch(`${API_URL}/slots/lawyer/${lawyer._id}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
+      const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+      const res = await fetch(`${API_URL}/slots/lawyer/${lawyer._id}`, { headers });
       if (res.ok) {
         const data = await res.json();
-        setSlots(data);
+        setSlots(Array.isArray(data) ? data : []);
       } else {
-        setSlots(getMockSlots(lawyer._id));
+        setSlots([]);
       }
     } catch (err) {
-      console.error(err);
-      setSlots(getMockSlots(lawyer._id));
+      console.error('Error fetching slots:', err);
+      setSlots([]);
     } finally {
       setLoadingSlots(false);
     }
-  };
-
-  const getMockSlots = (lawyerId) => {
-    const today = new Date().toISOString().split('T')[0];
-    return [
-      { _id: 'slot1', lawyerId: lawyerId, date: today, startTime: '09:00', endTime: '09:30', status: 'available' },
-      { _id: 'slot2', lawyerId: lawyerId, date: today, startTime: '10:00', endTime: '10:30', status: 'available' },
-      { _id: 'slot3', lawyerId: lawyerId, date: today, startTime: '11:30', endTime: '12:00', status: 'available' },
-      { _id: 'slot4', lawyerId: lawyerId, date: today, startTime: '15:00', endTime: '15:30', status: 'available' }
-    ];
   };
 
   // Confirm booking slot
@@ -265,15 +195,6 @@ export default function Home({ API_URL }) {
     }
 
     try {
-      // If we clicked on a mock lawyer (e.g. guest mode fallback ID), simulate booking
-      if (selectedLawyer._id.startsWith('doc') || selectedLawyer._id.startsWith('lawyer')) {
-        setBookingSuccess(true);
-        setTimeout(() => {
-          setSelectedLawyer(null);
-          window.location.hash = '#/dashboard';
-        }, 1500);
-        return;
-      }
 
       const res = await fetch(`${API_URL}/appointments`, {
         method: 'POST',

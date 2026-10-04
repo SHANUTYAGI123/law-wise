@@ -2,7 +2,54 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../App';
 import ChatRoom from '../components/ChatRoom';
 import Modal from '../components/Modal';
-import { Calendar, Clock, Plus, Trash2, Check, X, FileSpreadsheet, PlusCircle, Sparkles, Send, Scale, Star, BadgePercent, User, Upload, AlertTriangle, FileText, ArrowRight } from 'lucide-react';
+import { Calendar, Clock, Plus, Trash2, Check, X, FileSpreadsheet, PlusCircle, Sparkles, Send, Scale, Star, BadgePercent, User, Upload, AlertTriangle, FileText, ArrowRight, IndianRupee, Lock } from 'lucide-react';
+
+// ─── Practice Area → Fee Guidance Map (mirrors LoginRegister) ──────────────────────
+// Keys match both registration specialties and dashboard practice areas
+const PRACTICE_AREA_FEES = {
+  'General Practice':          { min: 500,  suggested: 800,  max: 2000 },
+  'Corporate & Commercial Law':{ min: 2000, suggested: 3000, max: 8000 },
+  'Corporate Lawyer':          { min: 2000, suggested: 3000, max: 8000 },
+  'Criminal Defense':          { min: 1500, suggested: 2000, max: 6000 },
+  'Criminal Lawyer':           { min: 1500, suggested: 2000, max: 6000 },
+  'Family & Matrimonial Law':  { min: 800,  suggested: 1200, max: 3500 },
+  'Family Law':                { min: 800,  suggested: 1200, max: 3500 },
+  'Intellectual Property':     { min: 2000, suggested: 3500, max: 9000 },
+  'Real Estate & Property Law':{ min: 1000, suggested: 1800, max: 5000 },
+  'Real Estate Law':           { min: 1000, suggested: 1800, max: 5000 },
+  'Civil Litigation':          { min: 1000, suggested: 1500, max: 4500 },
+  'Labor & Employment':        { min: 800,  suggested: 1200, max: 3000 },
+  'Tax & Financial Law':       { min: 1500, suggested: 2500, max: 7000 },
+  'Immigration Law':           { min: 1200, suggested: 2000, max: 5000 },
+};
+
+// ─── 30-Minute Consultation Window Presets ───────────────────────────────────────
+const SLOT_WINDOWS_30MIN = [
+  { start: '08:00', end: '08:30', label: '08:00 AM – 08:30 AM (Early Morning)' },
+  { start: '08:30', end: '09:00', label: '08:30 AM – 09:00 AM' },
+  { start: '09:00', end: '09:30', label: '09:00 AM – 09:30 AM (Morning)' },
+  { start: '09:30', end: '10:00', label: '09:30 AM – 10:00 AM' },
+  { start: '10:00', end: '10:30', label: '10:00 AM – 10:30 AM' },
+  { start: '10:30', end: '11:00', label: '10:30 AM – 11:00 AM' },
+  { start: '11:00', end: '11:30', label: '11:00 AM – 11:30 AM' },
+  { start: '11:30', end: '12:00', label: '11:30 AM – 12:00 PM (Mid-day)' },
+  { start: '12:00', end: '12:30', label: '12:00 PM – 12:30 PM' },
+  { start: '12:30', end: '13:00', label: '12:30 PM – 01:00 PM' },
+  { start: '13:00', end: '13:30', label: '01:00 PM – 01:30 PM (Lunch Hour)' },
+  { start: '13:30', end: '14:00', label: '01:30 PM – 02:00 PM' },
+  { start: '14:00', end: '14:30', label: '02:00 PM – 02:30 PM (Afternoon)' },
+  { start: '14:30', end: '15:00', label: '02:30 PM – 03:00 PM' },
+  { start: '15:00', end: '15:30', label: '03:00 PM – 03:30 PM' },
+  { start: '15:30', end: '16:00', label: '03:30 PM – 04:00 PM' },
+  { start: '16:00', end: '16:30', label: '04:00 PM – 04:30 PM' },
+  { start: '16:30', end: '17:00', label: '04:30 PM – 05:00 PM' },
+  { start: '17:00', end: '17:30', label: '05:00 PM – 05:30 PM (Evening)' },
+  { start: '17:30', end: '18:00', label: '05:30 PM – 06:00 PM' },
+  { start: '18:00', end: '18:30', label: '06:00 PM – 06:30 PM' },
+  { start: '18:30', end: '19:00', label: '06:30 PM – 07:00 PM' },
+  { start: '19:00', end: '19:30', label: '07:00 PM – 07:30 PM' },
+  { start: '19:30', end: '20:00', label: '07:30 PM – 08:00 PM' }
+];
 
 export default function LawyerDashboard({ API_URL }) {
   const { user, setUser, token } = useAuth();
@@ -103,9 +150,9 @@ export default function LawyerDashboard({ API_URL }) {
   const [activeConsult, setActiveConsult] = useState(null);
 
   // Client Case Documents State for current consultation
-  const [patientReports, setPatientReports] = useState([]);
-  const [loadingPatientReports, setLoadingPatientReports] = useState(false);
-  const [selectedPatientReport, setSelectedPatientReport] = useState(null);
+  const [clientReports, setClientReports] = useState([]);
+  const [loadingClientReports, setLoadingClientReports] = useState(false);
+  const [selectedClientReport, setSelectedClientReport] = useState(null);
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState('legalOpinion'); // legalOpinion, reports
   const [reportDetailTab, setReportDetailTab] = useState('insights'); // insights, findings
 
@@ -122,27 +169,27 @@ export default function LawyerDashboard({ API_URL }) {
 
   useEffect(() => {
     if (activeConsult && activeConsult.clientId) {
-      fetchPatientReports(activeConsult.clientId._id);
+      fetchClientReports(activeConsult.clientId._id);
     } else {
-      setPatientReports([]);
+      setClientReports([]);
       setActiveWorkspaceTab('legalOpinion');
     }
   }, [activeConsult]);
 
-  const fetchPatientReports = async (clientId) => {
-    setLoadingPatientReports(true);
+  const fetchClientReports = async (clientId) => {
+    setLoadingClientReports(true);
     try {
       const res = await fetch(`${API_URL}/reports?clientId=${clientId}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (res.ok) {
         const data = await res.json();
-        setPatientReports(data);
+        setClientReports(data);
       }
     } catch (err) {
       console.error('Error fetching client reports:', err);
     } finally {
-      setLoadingPatientReports(false);
+      setLoadingClientReports(false);
     }
   };
 
@@ -187,11 +234,14 @@ export default function LawyerDashboard({ API_URL }) {
     e.preventDefault();
     if (!slotDate || !slotTime) return;
 
-    // Calculate end time (+30 minutes)
-    const [hours, minutes] = slotTime.split(':').map(Number);
-    const endMinutes = (minutes + 30) % 60;
-    const endHours = hours + Math.floor((minutes + 30) / 60);
-    const formattedEndTime = `${String(endHours).padStart(2, '0')}:${String(endMinutes).padStart(2, '0')}`;
+    // Look up the selected 30-min window
+    const selectedWindow = SLOT_WINDOWS_30MIN.find(w => w.start === slotTime);
+    const endTime = selectedWindow ? selectedWindow.end : (() => {
+      const [hours, minutes] = slotTime.split(':').map(Number);
+      const endMinutes = (minutes + 30) % 60;
+      const endHours = hours + Math.floor((minutes + 30) / 60);
+      return `${String(endHours).padStart(2, '0')}:${String(endMinutes).padStart(2, '0')}`;
+    })();
 
     try {
       const res = await fetch(`${API_URL}/slots`, {
@@ -204,7 +254,7 @@ export default function LawyerDashboard({ API_URL }) {
           slots: [{
             date: slotDate,
             startTime: slotTime,
-            endTime: formattedEndTime
+            endTime: endTime
           }]
         })
       });
@@ -269,17 +319,17 @@ export default function LawyerDashboard({ API_URL }) {
   };
 
   // LegalOpinion Recommendations Builder helpers
-  const handleMedChange = (index, field, value) => {
+  const handleRecommendationChange = (index, field, value) => {
     const updated = [...recommendations];
     updated[index][field] = value;
     setRecommendations(updated);
   };
 
-  const addMedRow = () => {
+  const addRecommendationRow = () => {
     setRecommendations([...recommendations, { name: '', dosage: '', frequency: '', duration: '' }]);
   };
 
-  const removeMedRow = (index) => {
+  const removeRecommendationRow = (index) => {
     if (recommendations.length === 1) return;
     setRecommendations(recommendations.filter((_, idx) => idx !== index));
   };
@@ -288,13 +338,13 @@ export default function LawyerDashboard({ API_URL }) {
   const handleOpinionSubmit = async (e) => {
     e.preventDefault();
     if (!legalAssessment.trim()) {
-      alert('Please fill out a legalAssessment.');
+      alert('Please fill out a legal assessment.');
       return;
     }
 
-    const invalidMed = recommendations.some(m => !m.name.trim() || !m.dosage.trim() || !m.frequency.trim() || !m.duration.trim());
-    if (invalidMed) {
-      alert('Please fill out all fields for each prescribed recommendation.');
+    const invalidAction = recommendations.some(m => !m.name.trim() || !m.dosage.trim() || !m.frequency.trim() || !m.duration.trim());
+    if (invalidAction) {
+      alert('Please fill out all fields for each recommended legal action.');
       return;
     }
 
@@ -431,7 +481,7 @@ export default function LawyerDashboard({ API_URL }) {
                   style={{ padding: '6px 14px', fontSize: '0.8rem', borderRadius: '8px' }}
                 >
                   <Sparkles size={13} style={{ marginRight: '4px', display: 'inline-block', verticalAlign: 'middle' }} />
-                  <span style={{ verticalAlign: 'middle' }}>Client Case Documents ({patientReports.length})</span>
+                  <span style={{ verticalAlign: 'middle' }}>Client Case Documents ({clientReports.length})</span>
                 </button>
               </div>
 
@@ -464,7 +514,7 @@ export default function LawyerDashboard({ API_URL }) {
                         <label className="form-label" style={{ margin: 0 }}>Recommended Legal Actions & Next Steps</label>
                         <button 
                           type="button" 
-                          onClick={addMedRow} 
+                          onClick={addRecommendationRow} 
                           className="btn btn-secondary" 
                           style={{ padding: '4px 8px', fontSize: '0.75rem', display: 'flex', gap: '4px' }}
                         >
@@ -473,13 +523,13 @@ export default function LawyerDashboard({ API_URL }) {
                       </div>
 
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                        {recommendations.map((med, index) => (
+                        {recommendations.map((item, index) => (
                           <div key={index} style={{ display: 'flex', gap: '8px', alignItems: 'center', background: 'rgba(15, 23, 42, 0.02)', padding: '10px', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1.5 }}>
                               <input 
                                 type="text" 
-                                value={med.name} 
-                                onChange={(e) => handleMedChange(index, 'name', e.target.value)} 
+                                value={item.name} 
+                                onChange={(e) => handleRecommendationChange(index, 'name', e.target.value)} 
                                 placeholder="Action (e.g. Issue Legal Notice)" 
                                 className="form-input" 
                                 style={{ padding: '6px 10px', fontSize: '0.8rem' }}
@@ -488,8 +538,8 @@ export default function LawyerDashboard({ API_URL }) {
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
                               <input 
                                 type="text" 
-                                value={med.dosage} 
-                                onChange={(e) => handleMedChange(index, 'dosage', e.target.value)} 
+                                value={item.dosage} 
+                                onChange={(e) => handleRecommendationChange(index, 'dosage', e.target.value)} 
                                 placeholder="Details (e.g. Section 138 NI Act)" 
                                 className="form-input" 
                                 style={{ padding: '6px 10px', fontSize: '0.8rem' }}
@@ -498,8 +548,8 @@ export default function LawyerDashboard({ API_URL }) {
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
                               <input 
                                 type="text" 
-                                value={med.frequency} 
-                                onChange={(e) => handleMedChange(index, 'frequency', e.target.value)} 
+                                value={item.frequency} 
+                                onChange={(e) => handleRecommendationChange(index, 'frequency', e.target.value)} 
                                 placeholder="Timeline (e.g. Within 15 days)" 
                                 className="form-input" 
                                 style={{ padding: '6px 10px', fontSize: '0.8rem' }}
@@ -508,8 +558,8 @@ export default function LawyerDashboard({ API_URL }) {
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
                               <input 
                                 type="text" 
-                                value={med.duration} 
-                                onChange={(e) => handleMedChange(index, 'duration', e.target.value)} 
+                                value={item.duration} 
+                                onChange={(e) => handleRecommendationChange(index, 'duration', e.target.value)} 
                                 placeholder="Notes (e.g. Speed Post)" 
                                 className="form-input" 
                                 style={{ padding: '6px 10px', fontSize: '0.8rem' }}
@@ -517,7 +567,7 @@ export default function LawyerDashboard({ API_URL }) {
                             </div>
                             <button 
                               type="button" 
-                              onClick={() => removeMedRow(index)}
+                              onClick={() => removeRecommendationRow(index)}
                               className="btn btn-danger"
                               style={{ padding: '8px', borderRadius: '6px' }}
                               disabled={recommendations.length === 1}
@@ -554,23 +604,30 @@ export default function LawyerDashboard({ API_URL }) {
               ) : (
                 /* CLIENT CASE DOCUMENTS LISTING FOR LAWYERS */
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', flex: 1 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Sparkles size={20} style={{ color: 'var(--primary)' }} />
-                    <h4 style={{ margin: 0, fontSize: '1.15rem' }}>Client's Case Records</h4>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <Sparkles size={20} style={{ color: 'var(--primary)' }} />
+                      <h4 style={{ margin: 0, fontSize: '1.15rem' }}>Client's Case Records</h4>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', color: '#0f766e', background: 'rgba(15, 118, 110, 0.08)', padding: '6px 12px', borderRadius: '8px' }}>
+                      <Lock size={13} style={{ flexShrink: 0 }} />
+                      <span><strong>Privileged Access:</strong> Strict confidentiality active. Only case documents specifically entrusted to your legal representation are displayed.</span>
+                    </div>
                   </div>
                   
-                  {loadingPatientReports ? (
+                  {loadingClientReports ? (
                     <div style={{ textAlign: 'center', padding: '40px' }}>
                       <div style={{ width: '24px', height: '24px', border: '2px solid rgba(15, 118, 110, 0.15)', borderTopColor: 'var(--primary)', borderRadius: '50%', animation: 'spin 1s linear infinite', margin: '0 auto' }}></div>
                     </div>
-                  ) : patientReports.length === 0 ? (
+                  ) : clientReports.length === 0 ? (
                     <div style={{ textAlign: 'center', padding: '30px', color: 'var(--text-muted)' }}>
                       <FileText size={32} style={{ color: '#64748b', marginBottom: '8px', opacity: 0.6 }} />
-                      <p style={{ fontSize: '0.9rem', margin: 0 }}>No case documents uploaded by this client.</p>
+                      <p style={{ fontSize: '0.9rem', margin: '0 0 4px', fontWeight: 600 }}>No documents shared specifically with you.</p>
+                      <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', margin: 0 }}>The client may have kept documents private or assigned them to other advocates handling separate legal matters.</p>
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '420px', overflowY: 'auto', paddingRight: '4px' }}>
-                      {patientReports.map(report => (
+                      {clientReports.map(report => (
                         <div 
                           key={report._id} 
                           style={{ 
@@ -585,8 +642,8 @@ export default function LawyerDashboard({ API_URL }) {
                           }}
                         >
                           <div style={{ overflow: 'hidden' }}>
-                            <span style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', color: 'var(--primary)', display: 'block', marginBottom: '2px' }}>
-                              {report.analysis?.document_type || "Lab Report"}
+                            <span style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', color: 'var(--primary)', display: 'inline-flex', alignItems: 'center', gap: '4px', marginBottom: '2px' }}>
+                              <Lock size={11} /> {report.analysis?.document_type || "Legal Document"} • Privileged To You
                             </span>
                             <strong style={{ fontSize: '0.88rem', color: 'var(--text-main)', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {report.fileName}
@@ -598,7 +655,7 @@ export default function LawyerDashboard({ API_URL }) {
                           <button 
                             type="button"
                             onClick={() => {
-                              setSelectedPatientReport(report);
+                              setSelectedClientReport(report);
                               setReportDetailTab('insights');
                             }}
                             className="btn btn-primary"
@@ -703,7 +760,12 @@ export default function LawyerDashboard({ API_URL }) {
                 <label className="form-label">Practice Area</label>
                 <select
                   value={profileSpeciality}
-                  onChange={(e) => setProfileSpeciality(e.target.value)}
+                  onChange={(e) => {
+                    setProfileSpeciality(e.target.value);
+                    // Suggest the fee for the new area if not already customised
+                    const suggested = PRACTICE_AREA_FEES[e.target.value]?.suggested;
+                    if (suggested) setProfileFee(suggested);
+                  }}
                   required
                   className="form-input"
                   style={{ height: '42px' }}
@@ -746,15 +808,37 @@ export default function LawyerDashboard({ API_URL }) {
                </div>
 
                <div className="form-group">
-                 <label className="form-label">Consultation Fee (₹)</label>
-                 <input
-                   type="number"
-                   min="0"
-                   value={profileFee}
-                   onChange={(e) => setProfileFee(e.target.value)}
-                   required
-                   className="form-input"
-                 />
+                 <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                   Consultation Fee (₹)
+                   {PRACTICE_AREA_FEES[profileSpeciality] && (
+                     <span style={{
+                       fontSize: '0.7rem', fontWeight: 600, padding: '1px 7px',
+                       background: 'var(--primary-glow)', color: 'var(--primary)',
+                       borderRadius: '20px', border: '1px solid var(--border-color-glow)',
+                       whiteSpace: 'nowrap'
+                     }}>
+                       ₹{PRACTICE_AREA_FEES[profileSpeciality].min.toLocaleString('en-IN')}
+                       –₹{PRACTICE_AREA_FEES[profileSpeciality].max.toLocaleString('en-IN')}
+                     </span>
+                   )}
+                 </label>
+                 <div style={{ position: 'relative' }}>
+                   <IndianRupee size={15} style={{ position: 'absolute', left: '12px', top: '13px', color: '#64748b' }} />
+                   <input
+                     type="number"
+                     min={PRACTICE_AREA_FEES[profileSpeciality]?.min ?? 500}
+                     value={profileFee}
+                     onChange={(e) => setProfileFee(e.target.value)}
+                     required
+                     className="form-input"
+                     style={{ paddingLeft: '32px' }}
+                   />
+                 </div>
+                 {PRACTICE_AREA_FEES[profileSpeciality] && (
+                   <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: '4px' }}>
+                     Suggested: ₹{PRACTICE_AREA_FEES[profileSpeciality].suggested.toLocaleString('en-IN')}
+                   </p>
+                 )}
                </div>
             </div>
 
@@ -803,14 +887,23 @@ export default function LawyerDashboard({ API_URL }) {
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">Start Time</label>
-                  <input
-                    type="time"
+                  <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Clock size={14} style={{ color: 'var(--primary)' }} />
+                    <span>30-Minute Consultation Window</span>
+                  </label>
+                  <select
                     value={slotTime}
                     onChange={(e) => setSlotTime(e.target.value)}
                     required
                     className="form-input"
-                  />
+                    style={{ height: '44px', fontWeight: 600, fontSize: '0.9rem' }}
+                  >
+                    {SLOT_WINDOWS_30MIN.map(w => (
+                      <option key={w.start} value={w.start}>
+                        {w.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <button 
@@ -943,22 +1036,22 @@ export default function LawyerDashboard({ API_URL }) {
       )}
 
       {/* CLIENT CASE DOCUMENT REVIEW MODAL FOR LAWYER */}
-      {selectedPatientReport && (
+      {selectedClientReport && (
         <Modal
-          isOpen={selectedPatientReport !== null}
-          onClose={() => setSelectedPatientReport(null)}
-          title={`Legal Document Review: ${selectedPatientReport.fileName}`}
+          isOpen={selectedClientReport !== null}
+          onClose={() => setSelectedClientReport(null)}
+          title={`Legal Document Review: ${selectedClientReport.fileName}`}
           maxWidth="850px"
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', maxHeight: '78vh', overflowY: 'auto', paddingRight: '4px', boxSizing: 'border-box' }}>
             
             {/* Severity Warning Alert Box */}
-            {selectedPatientReport.analysis?.requires_urgent_attention && (
+            {selectedClientReport.analysis?.requires_urgent_attention && (
               <div style={{ background: 'rgba(239, 68, 68, 0.07)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#ef4444', padding: '14px', borderRadius: '12px', display: 'flex', gap: '10px' }}>
                 <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
                 <div>
                   <strong style={{ fontSize: '0.92rem', display: 'block', marginBottom: '2px' }}>Urgent Legal Concern</strong>
-                  <span style={{ fontSize: '0.85rem' }}>{selectedPatientReport.analysis?.urgent_reason}</span>
+                  <span style={{ fontSize: '0.85rem' }}>{selectedClientReport.analysis?.urgent_reason}</span>
                 </div>
               </div>
             )}
@@ -979,7 +1072,7 @@ export default function LawyerDashboard({ API_URL }) {
                 className={`btn ${reportDetailTab === 'findings' ? 'btn-primary' : 'btn-secondary'}`}
                 style={{ padding: '6px 14px', fontSize: '0.8rem', borderRadius: '8px' }}
               >
-                Key Case Issues ({selectedPatientReport.analysis?.key_issues?.length || 0})
+                Key Case Issues ({selectedClientReport.analysis?.key_issues?.length || 0})
               </button>
             </div>
 
@@ -988,7 +1081,7 @@ export default function LawyerDashboard({ API_URL }) {
                 <div style={{ background: 'rgba(15, 118, 110, 0.03)', border: '1px solid rgba(15, 118, 110, 0.1)', padding: '16px', borderRadius: '8px' }}>
                   <h4 style={{ margin: '0 0 6px', fontSize: '0.95rem', color: 'var(--primary)' }}>Client Friendly Explanation</h4>
                   <p style={{ fontSize: '0.88rem', margin: 0, lineHeight: '1.5', color: 'var(--text-main)' }}>
-                    {selectedPatientReport.analysis?.client_friendly_explanation}
+                    {selectedClientReport.analysis?.client_friendly_explanation}
                   </p>
                 </div>
 
@@ -996,13 +1089,13 @@ export default function LawyerDashboard({ API_URL }) {
                   <div className="glass-panel" style={{ padding: '16px' }}>
                     <h4 style={{ margin: '0 0 6px', fontSize: '0.9rem', color: 'var(--text-muted)' }}>Case Summary</h4>
                     <p style={{ fontSize: '0.85rem', margin: 0, lineHeight: '1.4', color: 'var(--text-muted)' }}>
-                      {selectedPatientReport.analysis?.summary}
+                      {selectedClientReport.analysis?.summary}
                     </p>
                   </div>
                   <div className="glass-panel" style={{ padding: '16px' }}>
                     <h4 style={{ margin: '0 0 6px', fontSize: '0.9rem', color: 'var(--text-muted)' }}>AI Potential Concerns</h4>
                     <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.84rem', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      {selectedPatientReport.analysis?.potential_issues?.map((c, i) => (
+                      {selectedClientReport.analysis?.potential_issues?.map((c, i) => (
                         <li key={i}>{c}</li>
                       )) || <li>No concerns flagged.</li>}
                     </ul>
@@ -1013,8 +1106,8 @@ export default function LawyerDashboard({ API_URL }) {
 
             {reportDetailTab === 'findings' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                {selectedPatientReport.analysis?.key_issues?.length > 0 ? (
-                  selectedPatientReport.analysis.key_issues.map((f, idx) => (
+                {selectedClientReport.analysis?.key_issues?.length > 0 ? (
+                  selectedClientReport.analysis.key_issues.map((f, idx) => (
                     <div 
                       key={idx} 
                       style={{ 
@@ -1055,9 +1148,9 @@ export default function LawyerDashboard({ API_URL }) {
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border-color)', paddingTop: '14px', marginTop: '6px' }}>
               <div>
-                {selectedPatientReport.fileUrl && (
+                {selectedClientReport.fileUrl && (
                   <a 
-                    href={selectedPatientReport.fileUrl} 
+                    href={selectedClientReport.fileUrl} 
                     target="_blank" 
                     rel="noreferrer" 
                     className="btn btn-secondary" 
@@ -1069,7 +1162,7 @@ export default function LawyerDashboard({ API_URL }) {
               </div>
               <button 
                 type="button"
-                onClick={() => setSelectedPatientReport(null)} 
+                onClick={() => setSelectedClientReport(null)} 
                 className="btn btn-primary"
               >
                 Close Review
