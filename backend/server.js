@@ -38,6 +38,25 @@ app.use('/api/appointments', appointmentRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/reports', reportRoutes);
 
+// Test Email Diagnostic Route (GET /api/test-email?to=...)
+const emailService = require('./services/emailService');
+app.get('/api/test-email', async (req, res) => {
+  const targetEmail = req.query.to || req.query.email;
+  if (!targetEmail) {
+    return res.status(400).json({ 
+      error: 'Query parameter "to" or "email" is required.',
+      example: '/api/test-email?to=your_email@gmail.com',
+      activeProvider: emailService.getActiveProvider()
+    });
+  }
+  const result = await emailService.sendTestEmail(targetEmail);
+  res.json({
+    status: result.success ? 'success' : 'failed',
+    recipient: targetEmail,
+    details: result
+  });
+});
+
 // Health Check (accessible at both /health and /api/health)
 const healthHandler = async (req, res) => {
   let dbStatus = 'disconnected';

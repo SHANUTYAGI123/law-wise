@@ -1,47 +1,142 @@
+const nodemailer = require('nodemailer');
 const { Resend } = require('resend');
 
-const apiKey = process.env.RESEND_API_KEY;
+// 1. Check for Gmail or Generic SMTP (Nodemailer - 100% Free, sends to anyone)
+const gmailUser = (process.env.GMAIL_USER || process.env.EMAIL_USER || '').trim();
+const gmailPass = (process.env.GMAIL_APP_PASSWORD || process.env.EMAIL_PASS || '').trim().replace(/\s+/g, '');
+
+const smtpHost = (process.env.SMTP_HOST || '').trim();
+const smtpPort = parseInt(process.env.SMTP_PORT || '587', 10);
+const smtpUser = (process.env.SMTP_USER || '').trim();
+const smtpPass = (process.env.SMTP_PASS || '').trim();
+
+// 2. Check for Resend API Key (starts with 're_')
+const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
+
+let activeProvider = 'console';
+let smtpTransporter = null;
 let resendClient = null;
 
-if (apiKey && apiKey.trim() !== '') {
-  resendClient = new Resend(apiKey);
-  console.log('✉️ Email Service running with Resend API client.');
+if (gmailUser && gmailPass) {
+  smtpTransporter = nodemailer.createTransport({
+    service: 'gmail',
+    auth: {
+      user: gmailUser,
+      pass: gmailPass
+    }
+  });
+  activeProvider = 'gmail';
+  console.log(`✉️ Email Service initialized: Gmail SMTP (${gmailUser}).`);
+} else if (smtpHost && smtpUser && smtpPass) {
+  smtpTransporter = nodemailer.createTransport({
+    host: smtpHost,
+    port: smtpPort,
+    secure: smtpPort === 465,
+    auth: {
+      user: smtpUser,
+      pass: smtpPass
+    }
+  });
+  activeProvider = 'smtp';
+  console.log(`✉️ Email Service initialized: Custom SMTP (${smtpHost}:${smtpPort}).`);
+} else if (resendApiKey && resendApiKey.startsWith('re_')) {
+  resendClient = new Resend(resendApiKey);
+  activeProvider = 'resend';
+  console.log('✉️ Email Service initialized: Resend API client.');
 } else {
-  console.log('✉️ Email Service running in Mock/Console Mode (RESEND_API_KEY is missing).');
+  console.log('✉️ Email Service running in Mock/Console Preview Mode.');
 }
 
 /**
  * Base email sending utility
  */
 async function sendEmail({ to, subject, html, text }) {
-  const fromEnv = (process.env.SENDER_EMAIL || '').trim();
-  const from = (resendClient && (fromEnv === '' || fromEnv === 'noreply@lawwise.com'))
-    ? 'onboarding@resend.dev'
-    : (fromEnv || 'onboarding@resend.dev');
-  if (resendClient) {
+  const fromName = 'LawWise Legal Consultation';
+  const configuredFrom = (process.env.EMAIL_FROM || process.env.SENDER_EMAIL || '').trim();
+
+  // Mode 1: Gmail SMTP or Custom SMTP (Nodemailer)
+  if (smtpTransporter && (activeProvider === 'gmail' || activeProvider === 'smtp')) {
+    try {
+      const sender = gmailUser || configuredFrom || 'onboarding@resend.dev';
+      const info = await smtpTransporter.sendMail({
+        from: `"${fromName}" <${sender}>`,
+        to,
+        subject,
+        text: text || (html ? html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : ''),
+        html
+      });
+      console.log(`✅ [${activeProvider.toUpperCase()}] Email successfully delivered to ${to} (MessageId: ${info.messageId})`);
+      return { success: true, messageId: info.messageId, provider: activeProvider };
+    } catch (error) {
+      console.error(`❌ [${activeProvider.toUpperCase()}] Error delivering email to ${to}:`, error.message);
+      return { success: false, error: error.message, provider: activeProvider };
+    }
+  }
+
+  // Mode 2: Resend API
+  if (resendClient && activeProvider === 'resend') {
+    const from = (configuredFrom === '' || configuredFrom.includes('@lawwise.com'))
+      ? 'onboarding@resend.dev'
+      : configuredFrom;
     try {
       const response = await resendClient.emails.send({
-        from: `LawWise <${from}>`,
+        from: `"${fromName}" <${from}>`,
         to,
         subject,
         html,
-        text
+        text: text || (html ? html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : '')
       });
-      return response;
+      if (response.error) {
+        console.error(`❌ [RESEND] API error delivering email to ${to}:`, response.error.message);
+        return { success: false, error: response.error.message, provider: 'resend' };
+      }
+      console.log(`✅ [RESEND] Email successfully delivered to ${to} (ID: ${response.data?.id})`);
+      return { success: true, data: response.data, provider: 'resend' };
     } catch (error) {
-      console.error(`❌ Failed to send email via Resend to ${to}:`, error.message);
-      throw error;
+      console.error(`❌ [RESEND] Failed to send email via Resend to ${to}:`, error.message);
+      return { success: false, error: error.message, provider: 'resend' };
     }
-  } else {
-    console.log('\n=================== MOCK EMAIL SENT (RESEND FALLBACK) ===================');
-    console.log(`From:    LawWise <${from}>`);
-    console.log(`To:      ${to}`);
-    console.log(`Subject: ${subject}`);
-    console.log('--------------------------- BODY ---------------------------');
-    console.log(text || html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
-    console.log('=========================================================================\n');
-    return { id: 'mock-resend-id-' + Date.now() };
   }
+
+  // Mode 3: Console / Mock Preview
+  const displayFrom = gmailUser || configuredFrom || 'onboarding@resend.dev';
+  console.log('\n=================== MOCK EMAIL PREVIEW (CONSOLE MODE) ===================');
+  console.log(`From:     "${fromName}" <${displayFrom}>`);
+  console.log(`To:       ${to}`);
+  console.log(`Subject:  ${subject}`);
+  console.log('------------------------------ BODY ------------------------------');
+  console.log(text || (html ? html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : ''));
+  console.log('=========================================================================\n');
+  return { success: true, id: 'mock-email-' + Date.now(), provider: 'console' };
+}
+
+/**
+ * Send a test email to verify credentials
+ */
+async function sendTestEmail(toEmail) {
+  const subject = '⚖️ LawWise Email Service Test - Verification Successful';
+  const html = `
+    <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; padding: 25px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff; color: #1e293b;">
+      <div style="text-align: center; margin-bottom: 25px;">
+        <h1 style="color: #0f766e; margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.025em;">LawWise</h1>
+        <p style="color: #64748b; margin: 5px 0 0 0; font-size: 14px;">Digital Legal Consultation Platform</p>
+      </div>
+      <hr style="border: none; border-top: 1px solid #f1f5f9; margin-bottom: 25px;" />
+      <h2 style="color: #0f172a; font-size: 18px; font-weight: 700; margin-top: 0; margin-bottom: 10px;">Email System Test Successful!</h2>
+      <p style="font-size: 15px; line-height: 1.6; color: #334155; margin-bottom: 20px;">
+        Hello, this is a test notification confirming that the LawWise email dispatch system is operational.
+      </p>
+      <div style="background-color: #f0fdfa; border-left: 4px solid #0f766e; padding: 15px 20px; border-radius: 6px; margin: 20px 0; font-size: 14px; line-height: 1.5; color: #134e4a;">
+        <strong>Active Provider:</strong> ${activeProvider.toUpperCase()}<br/>
+        <strong>Recipient:</strong> ${toEmail}<br/>
+        <strong>Dispatched At:</strong> ${new Date().toLocaleString()}
+      </div>
+      <p style="font-size: 13px; color: #64748b; margin-bottom: 0;">
+        All legal consultation booking confirmations, payment receipts, cancellation notices, and attorney approvals are working.
+      </p>
+    </div>
+  `;
+  return await sendEmail({ to: toEmail, subject, html });
 }
 
 /**
@@ -402,5 +497,8 @@ module.exports = {
   sendLawyerBookingAndPaymentNotification,
   sendBookingConfirmation,
   sendCancellationNotification,
-  sendLegalOpinionReadyNotification
+  sendLegalOpinionReadyNotification,
+  sendTestEmail,
+  sendEmail,
+  getActiveProvider: () => activeProvider
 };

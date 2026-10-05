@@ -1240,7 +1240,7 @@ export default function ClientDashboard({ API_URL }) {
         </div>
       </Modal>
 
-      {/* AI MEDICAL REPORT DETAILS PANEL (MODAL) */}
+      {/* AI LEGAL CASE REPORT DETAILS PANEL (MODAL) */}
       {selectedReport && (
         <Modal 
           isOpen={selectedReport !== null} 
@@ -1393,7 +1393,7 @@ export default function ClientDashboard({ API_URL }) {
 
                 </div>
 
-                {/* Safety Medical Disclaimer */}
+                {/* Legal Disclaimer */}
                 <div style={{ background: 'rgba(100, 116, 139, 0.05)', borderLeft: '3px solid #64748b', padding: '12px 18px', borderRadius: '4px', fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: '1.4' }}>
                   <strong>Important Disclaimer:</strong> {selectedReport.analysis?.disclaimer}
                 </div>
@@ -1469,7 +1469,7 @@ export default function ClientDashboard({ API_URL }) {
                     <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '0.88rem', display: 'flex', flexDirection: 'column', gap: '6px', color: 'var(--text-muted)' }}>
                       {selectedReport.analysis?.next_steps?.map((s, i) => (
                         <li key={i}>{s}</li>
-                      )) || <li>Follow standard medical observation.</li>}
+                      )) || <li>Follow standard legal counsel guidance.</li>}
                     </ul>
                   </div>
 
