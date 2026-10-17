@@ -22,11 +22,11 @@ router.post('/upload', protect, async (req, res) => {
       return res.status(400).json({ message: 'PDF file data (base64) and file name are required.' });
     }
 
-    // Ensure it starts with proper data URI header
-    let base64WithHeader = fileBase64;
-    if (!fileBase64.startsWith('data:application/pdf;base64,')) {
-      base64WithHeader = `data:application/pdf;base64,${fileBase64}`;
-    }
+    // Normalize: ensure we have the data URI header for storage, and raw base64 for buffer
+    const base64Data = fileBase64.startsWith('data:application/pdf;base64,')
+      ? fileBase64.slice('data:application/pdf;base64,'.length)
+      : fileBase64;
+    const base64WithHeader = `data:application/pdf;base64,${base64Data}`;
 
     // 1. Host raw PDF on Supabase Storage
     let fileUrl = '';
@@ -38,7 +38,6 @@ router.post('/upload', protect, async (req, res) => {
     }
 
     // 2. Prepare multipart request for FastAPI analyze
-    const base64Data = base64WithHeader.replace(/^data:application\/pdf;base64,/, "");
     const pdfBuffer = Buffer.from(base64Data, 'base64');
     
     const blob = new Blob([pdfBuffer], { type: 'application/pdf' });

@@ -57,7 +57,7 @@ async function sendEmail({ to, subject, html, text }) {
   // Mode 1: Gmail SMTP or Custom SMTP (Nodemailer)
   if (smtpTransporter && (activeProvider === 'gmail' || activeProvider === 'smtp')) {
     try {
-      const sender = gmailUser || configuredFrom || 'onboarding@resend.dev';
+      const sender = gmailUser || configuredFrom;
       const info = await smtpTransporter.sendMail({
         from: `"${fromName}" <${sender}>`,
         to,
@@ -431,13 +431,6 @@ async function sendLawyerBookingAndPaymentNotification(email, lawyerName, client
 }
 
 /**
- * Legacy support for booking confirmation
- */
-async function sendBookingConfirmation(email, clientName, lawyerName, date, time) {
-  await sendClientBookingAndPaymentNotification(email, clientName, lawyerName, date, time, 500);
-}
-
-/**
  * Send cancellation & refund email
  */
 async function sendCancellationNotification(email, recipientName, lawyerName, date, time, reason = '', refunded = false) {
@@ -495,7 +488,6 @@ module.exports = {
   sendLawyerApprovedNotification,
   sendClientBookingAndPaymentNotification,
   sendLawyerBookingAndPaymentNotification,
-  sendBookingConfirmation,
   sendCancellationNotification,
   sendLegalOpinionReadyNotification,
   sendTestEmail,

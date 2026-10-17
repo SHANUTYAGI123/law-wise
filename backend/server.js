@@ -3,6 +3,8 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
 const { supabase, mapMessage } = require('./lib/supabase');
 
 const authRoutes = require('./routes/authRoutes');
@@ -26,21 +28,64 @@ app.use(cors({
   credentials: true
 }));
 
+// Security headers (XSS, clickjacking, MIME sniffing protection)
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' }
+}));
+
 // Body parser with size limits for base64 uploads
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
-// API Route mounting
-app.use('/api/auth', authRoutes);
+// ─── Rate Limiters ───────────────────────────────────────────────────────────
+
+// Global limiter: 100 requests per 15 minutes for all API routes
+const globalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests, please try again later.' }
+});
+
+// Strict limiter: 10 requests per 15 minutes for auth routes (brute force protection)
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many login attempts, please try again after 15 minutes.' }
+});
+
+// Moderate limiter: 30 requests per 15 minutes for sensitive actions
+const sensitiveLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests on this endpoint, please slow down.' }
+});
+
+// Apply global limiter to all /api routes
+app.use('/api', globalLimiter);
+
+// ─── API Route mounting ───────────────────────────────────────────────────────
+app.use('/api/auth', authLimiter, authRoutes);
 app.use('/api/lawyers', lawyerRoutes);
 app.use('/api/slots', slotRoutes);
-app.use('/api/appointments', appointmentRoutes);
-app.use('/api/payments', paymentRoutes);
+app.use('/api/appointments', sensitiveLimiter, appointmentRoutes);
+app.use('/api/payments', sensitiveLimiter, paymentRoutes);
 app.use('/api/reports', reportRoutes);
 
+// Test Email Diagnostic Route (GET /api/test-email?to=...) — strictly rate-limited
+const emailTestLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 5,
+  message: { error: 'Email test limit reached. Try again after 1 hour.' }
+});
 // Test Email Diagnostic Route (GET /api/test-email?to=...)
 const emailService = require('./services/emailService');
-app.get('/api/test-email', async (req, res) => {
+app.get('/api/test-email', emailTestLimiter, async (req, res) => {
   const targetEmail = req.query.to || req.query.email;
   if (!targetEmail) {
     return res.status(400).json({ 
@@ -153,11 +198,38 @@ io.on('connection', (socket) => {
   });
 });
 
+// Global error handler — hides stack traces in production
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  console.error('Unhandled error:', err.message);
+  const isProd = process.env.NODE_ENV === 'production';
+  res.status(err.status || 500).json({
+    error: isProd ? 'Internal server error' : err.message,
+    ...(isProd ? {} : { stack: err.stack })
+  });
+});
+
 // Start Server
 const PORT = process.env.PORT || 5050;
 server.listen(PORT, () => {
   console.log(`🚀 LawWise server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
   console.log(`⚡ Connected to Supabase Engine.`);
+
+  // ─── Supabase Inactivity Keep-Alive Heartbeat (100% Free & Read-Only) ────────
+  // Resets Supabase's 7-day inactivity pause counter without modifying any data.
+  const pingSupabase = async () => {
+    try {
+      if (supabase) {
+        await supabase.from('profiles').select('id').limit(1);
+      }
+    } catch {
+      // Non-blocking, completely silent
+    }
+  };
+  // Initial ping 10 seconds after boot, then every 24 hours
+  setTimeout(pingSupabase, 10000);
+  const keepAliveTimer = setInterval(pingSupabase, 24 * 60 * 60 * 1000);
+  if (keepAliveTimer.unref) keepAliveTimer.unref();
 });
 
 // Graceful shutdown handling

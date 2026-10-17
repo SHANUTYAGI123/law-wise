@@ -27,7 +27,11 @@ router.post('/register', async (req, res) => {
   try {
     // If attempting to register as Admin, enforce strict authorization passcode
     if (role === 'admin') {
-      const validSecret = process.env.ADMIN_SECRET_KEY || 'LAWWISE_ADMIN_2026';
+      const validSecret = process.env.ADMIN_SECRET_KEY;
+      if (!validSecret) {
+        console.error('[SECURITY] ADMIN_SECRET_KEY is not set in .env. Admin registration is disabled.');
+        return res.status(403).json({ message: 'Admin registration is currently disabled. Contact the system administrator.' });
+      }
       if (!adminSecretKey || adminSecretKey.trim() !== validSecret) {
         return res.status(403).json({ 
           message: 'Invalid or missing Administrator Security Passcode. You are not authorized to create an administrative account.' 
@@ -44,7 +48,7 @@ router.post('/register', async (req, res) => {
     }
 
     const assignedRole = role || 'client';
-    const isApproved = assignedRole === 'lawyer' ? false : true;
+    const isApproved = assignedRole !== 'lawyer';
 
     // 1. Create User in Supabase Auth via admin API (auto-confirms email)
     const { data: authData, error: authError } = await supabase.auth.admin.createUser({
@@ -143,7 +147,7 @@ router.post('/register', async (req, res) => {
     });
   } catch (error) {
     console.error('Registration error:', error.message);
-    res.status(500).json({ message: 'Server error during registration: ' + error.message });
+    res.status(500).json({ message: 'Server error during registration. Please try again.' });
   }
 });
 
@@ -195,7 +199,7 @@ router.post('/login', async (req, res) => {
     });
   } catch (error) {
     console.error('Login error:', error.message);
-    res.status(500).json({ message: 'Server error during login: ' + error.message });
+    res.status(500).json({ message: 'Server error during login. Please try again.' });
   }
 });
 

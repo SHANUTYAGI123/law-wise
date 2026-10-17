@@ -21,37 +21,38 @@ router.post('/', protect, authorize('lawyer'), async (req, res) => {
   }
 
   try {
-    const createdSlots = [];
+    // Build valid slot payloads, collecting validation errors immediately
+    const slotsToInsert = [];
     const errors = [];
 
     for (const slotData of slots) {
       const { date, startTime, endTime } = slotData;
-
       if (!date || !startTime || !endTime) {
         errors.push({ slot: slotData, error: 'Missing date, startTime, or endTime.' });
-        continue;
-      }
-
-      const { data, error } = await supabase
-        .from('slots')
-        .insert({
+      } else {
+        slotsToInsert.push({
           lawyer_id: req.user._id,
           date,
           start_time: startTime,
           end_time: endTime,
           status: 'available'
-        })
-        .select('*')
-        .single();
+        });
+      }
+    }
+
+    let createdSlots = [];
+    if (slotsToInsert.length > 0) {
+      // Single batch insert — one DB round-trip instead of N
+      const { data, error } = await supabase
+        .from('slots')
+        .insert(slotsToInsert)
+        .select('*');
 
       if (error) {
-        if (error.code === '23505') {
-          errors.push({ slot: slotData, error: 'A slot for this date and time already exists.' });
-        } else {
-          errors.push({ slot: slotData, error: error.message });
-        }
+        // If batch fails, report all as errors (duplicate key etc.)
+        slotsToInsert.forEach(s => errors.push({ slot: s, error: error.message }));
       } else {
-        createdSlots.push(mapSlot(data));
+        createdSlots = (data || []).map(mapSlot);
       }
     }
 

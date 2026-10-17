@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
 const Razorpay = require('razorpay');
-const { supabase, mapAppointment, mapProfile } = require('../lib/supabase');
+const { supabase, mapAppointment, mapProfile, getEmailForUser } = require('../lib/supabase');
 const { protect } = require('../middleware/auth');
 const { authorize } = require('../middleware/role');
 const emailService = require('../services/emailService');
@@ -132,9 +132,12 @@ router.post('/verify', protect, authorize('client'), async (req, res) => {
     const lawyer = mapProfile(lawyerRow);
     const client = mapProfile(clientRow) || req.user;
 
+    // simulateSuccess is only allowed in non-production environments
+    const allowSimulation = process.env.NODE_ENV !== 'production';
+
     // Check if simulating mock success
-    if (!razorpayInstance || simulateSuccess) {
-      if (simulateSuccess) {
+    if (!razorpayInstance || (allowSimulation && simulateSuccess)) {
+      if (simulateSuccess && allowSimulation) {
         await supabase
           .from('appointments')
           .update({
@@ -146,14 +149,8 @@ router.post('/verify', protect, authorize('client'), async (req, res) => {
         // Send confirmation emails (non-blocking)
         console.log(`📧 Booking confirmed in Mock Mode. Dispatching email alerts to ${client.email || req.user.email}`);
         
-        let clientEmail = client.email || req.user.email;
-        let lawyerEmail = lawyer?.email;
-        if (!lawyerEmail && lawyer?.id) {
-          try {
-            const { data: authLawyer } = await supabase.auth.admin.getUserById(lawyer.id);
-            lawyerEmail = authLawyer?.user?.email;
-          } catch (_) {}
-        }
+        let clientEmail = client.email || req.user.email || await getEmailForUser(appointment.client_id);
+        let lawyerEmail = lawyer?.email || await getEmailForUser(lawyer?.id);
 
         if (clientEmail) {
           emailService.sendClientBookingAndPaymentNotification(
@@ -203,14 +200,8 @@ router.post('/verify', protect, authorize('client'), async (req, res) => {
         })
         .eq('id', appointmentId);
 
-      let clientEmail = client.email || req.user.email;
-      let lawyerEmail = lawyer?.email;
-      if (!lawyerEmail && lawyer?.id) {
-        try {
-          const { data: authLawyer } = await supabase.auth.admin.getUserById(lawyer.id);
-          lawyerEmail = authLawyer?.user?.email;
-        } catch (_) {}
-      }
+      let clientEmail = client.email || req.user.email || await getEmailForUser(appointment.client_id);
+      let lawyerEmail = lawyer?.email || await getEmailForUser(lawyer?.id);
 
       if (clientEmail) {
         emailService.sendClientBookingAndPaymentNotification(
@@ -315,13 +306,7 @@ router.post('/refund', protect, authorize('admin'), async (req, res) => {
 
     // Notify client via email
     if (client && lawyer) {
-      let clientEmail = client.email;
-      if (!clientEmail) {
-        try {
-          const { data: authUser } = await supabase.auth.admin.getUserById(client.id);
-          clientEmail = authUser?.user?.email;
-        } catch (_) {}
-      }
+      const clientEmail = client.email || await getEmailForUser(client.id);
       if (clientEmail) {
         await emailService.sendCancellationNotification(
           clientEmail,

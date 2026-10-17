@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { supabase, mapAppointment, mapProfile, mapLegalOpinion, mapMessage } = require('../lib/supabase');
+const { supabase, mapAppointment, mapProfile, mapLegalOpinion, mapMessage, getEmailForUser } = require('../lib/supabase');
 const { protect } = require('../middleware/auth');
 const { authorize } = require('../middleware/role');
 const aiService = require('../services/aiService');
@@ -176,7 +176,6 @@ const fetchUserAppointments = async (req, res) => {
 };
 
 router.get('/my-bookings', protect, fetchUserAppointments);
-router.get('/', protect, fetchUserAppointments);
 
 /**
  * @route   GET /api/appointments/admin/all
@@ -299,13 +298,7 @@ router.put('/:id/status', protect, async (req, res) => {
       const { data: client } = await supabase.from('profiles').select('*').eq('id', appt.client_id).single();
       const { data: lawyer } = await supabase.from('profiles').select('*').eq('id', appt.lawyer_id).single();
       if (client && lawyer) {
-        let clientEmail = client.email;
-        if (!clientEmail) {
-          try {
-            const { data: authUser } = await supabase.auth.admin.getUserById(client.id);
-            clientEmail = authUser?.user?.email;
-          } catch (_) {}
-        }
+        const clientEmail = client.email || await getEmailForUser(client.id);
         if (clientEmail) {
           emailService.sendCancellationNotification(
             clientEmail,
@@ -432,13 +425,7 @@ router.post('/:id/legalOpinion', protect, authorize('lawyer'), async (req, res) 
     // Send notification email to client
     const { data: clientProfile } = await supabase.from('profiles').select('*').eq('id', appt.client_id).single();
     if (clientProfile) {
-      let clientEmail = clientProfile.email;
-      if (!clientEmail) {
-        try {
-          const { data: authUser } = await supabase.auth.admin.getUserById(clientProfile.id);
-          clientEmail = authUser?.user?.email;
-        } catch (_) {}
-      }
+      const clientEmail = clientProfile.email || await getEmailForUser(clientProfile.id);
       if (clientEmail) {
         emailService.sendLegalOpinionReadyNotification(clientEmail, clientProfile.name, req.user.name).catch(err => {
           console.error('Email notification error:', err.message);

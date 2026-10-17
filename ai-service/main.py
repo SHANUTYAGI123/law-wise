@@ -51,9 +51,7 @@ async def call_gemini_api(
     json_mode: bool = False
 ) -> str:
     """Makes a direct REST call to the Gemini API using httpx."""
-    key = os.getenv("GEMINI_API_KEY", "") or os.getenv("GROK_API_KEY", "")
-    
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
     
     payload = {
         "contents": [
@@ -133,8 +131,7 @@ async def analyze_report(file: UploadFile = File(...)):
         logger.error("No extractable text found in the uploaded PDF.")
         raise HTTPException(status_code=400, detail="Uploaded PDF contains no text. Please upload a digital PDF report.")
 
-    key = os.getenv("GEMINI_API_KEY", "") or os.getenv("GROK_API_KEY", "")
-    if not key:
+    if not GEMINI_API_KEY:
         logger.info("Gemini key not available in environment. Returning simulated mock analysis.")
         return {
             "summary": "Simulated analysis: Contract review reveals potential liability clauses and missing indemnification provisions.",
@@ -259,8 +256,7 @@ async def chat_about_report(req: ChatRequest):
     Processes client questions regarding their analyzed legal document text,
     returning context-aware legal explanations.
     """
-    key = os.getenv("GEMINI_API_KEY", "") or os.getenv("GROK_API_KEY", "")
-    if not key:
+    if not GEMINI_API_KEY:
         return {
             "answer": f"Mock Chat Response: Regarding your question about '{req.question}', based on the document analysis, the key provisions appear standard with some areas requiring attention. Please consult with a qualified lawyer for specific legal advice."
         }

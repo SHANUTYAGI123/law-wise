@@ -1,5 +1,4 @@
 const { createClient } = require('@supabase/supabase-js');
-require('dotenv').config();
 
 const SUPABASE_URL = process.env.SUPABASE_URL || '';
 
@@ -39,11 +38,29 @@ if (!SUPABASE_URL || !SUPABASE_KEY || SUPABASE_URL.includes('your-project')) {
   console.log('⚡ Supabase Client initialized successfully.');
 }
 
+// Cached auth client singleton (created once per process)
+let _authClient = null;
+
 function getAuthClient() {
+  if (_authClient) return _authClient;
   const pubKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || SUPABASE_KEY;
-  return createClient(SUPABASE_URL, pubKey, {
+  _authClient = createClient(SUPABASE_URL, pubKey, {
     auth: { persistSession: false, autoRefreshToken: false }
   });
+  return _authClient;
+}
+
+/**
+ * Resolve a user's email from their profile row.
+ * Falls back to Supabase Auth admin API if the profile table doesn't store email.
+ */
+async function getEmailForUser(userId) {
+  try {
+    const { data: authUser } = await supabase.auth.admin.getUserById(userId);
+    return authUser?.user?.email || null;
+  } catch (_) {
+    return null;
+  }
 }
 
 // ── Helpers to format Supabase database rows into frontend-compatible models ───
@@ -184,6 +201,7 @@ function mapReport(row) {
 module.exports = {
   supabase,
   getAuthClient,
+  getEmailForUser,
   mapProfile,
   mapSlot,
   mapAppointment,

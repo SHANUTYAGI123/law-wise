@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { supabase, mapProfile } = require('../lib/supabase');
+const { supabase, mapProfile, getEmailForUser } = require('../lib/supabase');
 const { protect } = require('../middleware/auth');
 const { authorize } = require('../middleware/role');
 const emailService = require('../services/emailService');
@@ -43,7 +43,7 @@ router.get('/', async (req, res) => {
       return res.status(500).json({ message: 'Error fetching lawyers: ' + error.message });
     }
 
-    const formatted = (lawyers || []).map(l => mapProfile(l));
+    const formatted = (lawyers || []).map(mapProfile);
     res.json(formatted);
   } catch (error) {
     console.error('Fetch lawyers error:', error.message);
@@ -68,7 +68,7 @@ router.get('/admin/all', protect, authorize('admin'), async (req, res) => {
       return res.status(500).json({ message: 'Error fetching admin lawyer list: ' + error.message });
     }
 
-    res.json((lawyers || []).map(l => mapProfile(l)));
+    res.json((lawyers || []).map(mapProfile));
   } catch (error) {
     console.error('Fetch all admin lawyers error:', error.message);
     res.status(500).json({ message: 'Server error fetching admin lawyer list' });
@@ -109,16 +109,8 @@ router.put('/:id/approve', protect, authorize('admin'), async (req, res) => {
     }
     const updatedLawyer = updatedList[0];
 
-    // Send email to lawyer if newly approved (non-blocking)
-    if (isApproved && !previouslyApproved) {
-      // Fetch email from auth admin if needed
-      let lawyerEmail = lawyer.email;
-      if (!lawyerEmail) {
-        try {
-          const { data: authUser } = await supabase.auth.admin.getUserById(lawyer.id);
-          lawyerEmail = authUser?.user?.email;
-        } catch (_) {}
-      }
+      if (isApproved && !previouslyApproved) {
+      const lawyerEmail = lawyer.email || await getEmailForUser(lawyer.id);
 
       if (lawyerEmail) {
         emailService.sendLawyerApprovedNotification(lawyerEmail, lawyer.name).catch(err => {
