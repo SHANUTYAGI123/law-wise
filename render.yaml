@@ -27,9 +27,30 @@ services:
         sync: false
       - key: FRONTEND_URL
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: AI_SERVICE_URL
+        sync: false
+      - key: GMAIL_USER
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM
+        sync: false
+
+  # ─── LawWise AI Microservice (FastAPI + Gemini) ─────────────────────────────
+  - type: web
+    name: lawwise-ai
+    runtime: python
+    plan: free
+    rootDir: ai-service
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: GEMINI_API_KEY
         sync: false
 
   # ─── LawWise Frontend Static Site ──────────────────────────────────────────
