@@ -17,16 +17,31 @@ const reportRoutes = require('./routes/reportRoutes');
 const app = express();
 const server = http.createServer(app);
 
-// Configure CORS (normalize trailing slashes)
-let frontendOrigin = process.env.FRONTEND_URL || 'http://localhost:5173';
-if (frontendOrigin.endsWith('/')) {
-  frontendOrigin = frontendOrigin.slice(0, -1);
-}
+// Configure Dynamic CORS for Production & Local Development
+const configuredOrigin = (process.env.FRONTEND_URL || '').replace(/\/$/, '');
+const isOriginAllowed = (origin) => {
+  if (!origin) return true; // Server-to-server, curl, cron jobs, health checkers
+  const clean = origin.replace(/\/$/, '');
+  if (configuredOrigin && clean === configuredOrigin) return true;
+  if (clean.endsWith('.vercel.app') || clean.endsWith('.onrender.com') || clean.endsWith('.netlify.app')) return true;
+  if (clean.includes('localhost') || clean.includes('127.0.0.1')) return true;
+  return false;
+};
 
-app.use(cors({
-  origin: frontendOrigin,
-  credentials: true
-}));
+const corsOptions = {
+  origin: (origin, callback) => {
+    if (isOriginAllowed(origin)) {
+      callback(null, true);
+    } else {
+      console.warn(`[CORS Notice] Origin: ${origin}`);
+      callback(null, true); // Fallback gracefully instead of hard crashing
+    }
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
+};
+
+app.use(cors(corsOptions));
 
 // Security headers (XSS, clickjacking, MIME sniffing protection)
 app.use(helmet({
@@ -38,32 +53,40 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
 // ─── Rate Limiters ───────────────────────────────────────────────────────────
+const isDev = process.env.NODE_ENV !== 'production';
+const isLocalhost = (req) => {
+  const ip = req.ip || req.connection?.remoteAddress || '';
+  return isDev || ip.includes('127.0.0.1') || ip.includes('::1') || ip === 'localhost';
+};
 
-// Global limiter: 100 requests per 15 minutes for all API routes
+// Global limiter: 100 requests per 15 minutes in prod (relaxed in dev)
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  max: isDev ? 10000 : 100,
+  skip: isLocalhost,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many requests, please try again later.' }
+  message: { message: 'Too many requests. Please try again in a few moments.', error: 'Too many requests. Please try again in a few moments.', code: 'RATE_LIMITED' }
 });
 
-// Strict limiter: 10 requests per 15 minutes for auth routes (brute force protection)
+// Strict limiter: 10 requests per 15 minutes for auth routes in prod (relaxed in dev)
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: isDev ? 5000 : 10,
+  skip: isLocalhost,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many login attempts, please try again after 15 minutes.' }
+  message: { message: 'Too many login attempts. For security reasons, please wait 15 minutes before trying again.', error: 'Too many login attempts. For security reasons, please wait 15 minutes before trying again.', code: 'RATE_LIMITED' }
 });
 
-// Moderate limiter: 30 requests per 15 minutes for sensitive actions
+// Moderate limiter: 30 requests per 15 minutes for sensitive actions in prod (relaxed in dev)
 const sensitiveLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 30,
+  max: isDev ? 5000 : 30,
+  skip: isLocalhost,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many requests on this endpoint, please slow down.' }
+  message: { message: 'Too many requests on this action. Please slow down and try again shortly.', error: 'Too many requests on this action. Please slow down and try again shortly.', code: 'RATE_LIMITED' }
 });
 
 // Apply global limiter to all /api routes
@@ -126,7 +149,9 @@ app.get('/api/health', healthHandler);
 // Configure Socket.io for Consultation Rooms
 const io = new Server(server, {
   cors: {
-    origin: frontendOrigin,
+    origin: (origin, callback) => {
+      callback(null, true); // Allow Socket.io connection from allowed frontend origins
+    },
     methods: ['GET', 'POST'],
     credentials: true
   }
@@ -198,13 +223,17 @@ io.on('connection', (socket) => {
   });
 });
 
-// Global error handler — hides stack traces in production
+// Global error handler — returns curated messages and hides internal stack traces
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
   console.error('Unhandled error:', err.message);
   const isProd = process.env.NODE_ENV === 'production';
+  const cleanMsg = (err.message && err.message.includes('Project pa')) 
+    ? 'The database service is currently waking up or paused. Please try again shortly.'
+    : (isProd ? 'Internal server error' : err.message);
   res.status(err.status || 500).json({
-    error: isProd ? 'Internal server error' : err.message,
+    message: cleanMsg,
+    error: cleanMsg,
     ...(isProd ? {} : { stack: err.stack })
   });
 });

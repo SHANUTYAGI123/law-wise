@@ -295,8 +295,9 @@ export default function ClientDashboard({ API_URL }) {
         const data = await res.json();
         setAppointments(data);
       } else {
-        const data = await res.ok ? {} : await res.json();
-        setError(data.message || 'Failed to retrieve bookings.');
+        let errData = {};
+        try { errData = await res.json(); } catch { /* ignore non-JSON errors */ }
+        setError(errData?.message || 'Failed to retrieve bookings.');
       }
     } catch (err) {
       console.error(err);

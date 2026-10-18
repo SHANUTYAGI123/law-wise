@@ -234,6 +234,19 @@ export default function Home({ API_URL }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '48px' }}>
       
+      {/* Lawyer Preview Notice Bar */}
+      {user?.role === 'lawyer' && (
+        <div style={{ background: 'rgba(30, 58, 138, 0.08)', border: '1px solid rgba(30, 58, 138, 0.25)', borderRadius: '12px', padding: '12px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--primary)', fontWeight: 600, fontSize: '0.9rem' }}>
+            <Scale size={18} />
+            <span>You are previewing the public client directory as <strong>{user.name}</strong>.</span>
+          </div>
+          <a href="#/home" className="btn btn-primary" style={{ padding: '6px 14px', fontSize: '0.82rem' }}>
+            ← Return to Practice Home
+          </a>
+        </div>
+      )}
+
       {/* Hero Section */}
       <header className="hero-container animate-fade-in">
         <div>
@@ -252,6 +265,9 @@ export default function Home({ API_URL }) {
                   <ArrowRight size={16} />
                 </a>
                 <a href="#/home#case-check-widget" className="btn btn-secondary" style={{ padding: '12px 24px' }}>AI Case Analysis</a>
+                <a href="#/for-lawyers" className="btn btn-secondary" style={{ padding: '12px 24px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <Briefcase size={15} /> For Advocates
+                </a>
               </>
             ) : (
               <a href="#/dashboard" className="btn btn-primary" style={{ display: 'flex', gap: '8px', padding: '12px 24px' }}>

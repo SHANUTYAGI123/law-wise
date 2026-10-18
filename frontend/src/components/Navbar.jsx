@@ -1,6 +1,6 @@
 import React from 'react';
 import { useAuth } from '../App';
-import { LogOut, LayoutDashboard, Scale } from 'lucide-react';
+import { LogOut, LayoutDashboard, Scale, Eye, Briefcase } from 'lucide-react';
 
 export default function Navbar({ currentHash }) {
   const { user, logout } = useAuth();
@@ -37,33 +37,59 @@ export default function Navbar({ currentHash }) {
       </a>
 
       <div className="nav-links">
-        <a href="#/home" className={`nav-link ${(cleanHash === '#/' || cleanHash === '#/home') ? 'active' : ''}`}>
-          Home
-        </a>
-        
-        {user ? (
+        {/* Navigation items adapted by persona */}
+        {user?.role === 'lawyer' ? (
           <>
+            <a href="#/home" className={`nav-link ${(cleanHash === '#/' || cleanHash === '#/home') && !currentHash.includes('view=client-catalog') ? 'active' : ''}`}>
+              Practice Home
+            </a>
             <a href="#/dashboard" className={`nav-link ${cleanHash === '#/dashboard' ? 'active' : ''}`}>
               <LayoutDashboard size={16} />
               <span>Dashboard</span>
             </a>
-            
-            <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginLeft: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', color: 'var(--text-main)', fontWeight: 600 }}>
-                {user.profilePic ? (
-                  <img src={user.profilePic} alt={user.name} className="user-avatar-nav" />
-                ) : (
-                  <div className="user-avatar-initials">{getInitials(user.name)}</div>
-                )}
-                <span className="user-name-span">{getDisplayName()}</span>
-              </div>
-              
-              <button onClick={logout} className="btn btn-secondary" style={{ padding: '6px 12px', fontSize: '0.85rem' }}>
-                <LogOut size={14} />
-                <span className="btn-text">Sign Out</span>
-              </button>
-            </div>
+            <a 
+              href="#/home?view=client-catalog" 
+              className={`nav-link ${currentHash.includes('view=client-catalog') ? 'active' : ''}`}
+              title="Preview how clients see your profile in the public directory"
+            >
+              <Eye size={15} />
+              <span>Directory Preview</span>
+            </a>
           </>
+        ) : (
+          <>
+            <a href="#/home" className={`nav-link ${(cleanHash === '#/' || cleanHash === '#/home') ? 'active' : ''}`}>
+              Find a Lawyer
+            </a>
+            <a href="#/for-lawyers" className={`nav-link ${cleanHash === '#/for-lawyers' ? 'active' : ''}`}>
+              <Briefcase size={15} />
+              <span>For Advocates</span>
+            </a>
+            {user && (
+              <a href="#/dashboard" className={`nav-link ${cleanHash === '#/dashboard' ? 'active' : ''}`}>
+                <LayoutDashboard size={16} />
+                <span>{user.role === 'admin' ? 'Admin Portal' : 'My Consultations'}</span>
+              </a>
+            )}
+          </>
+        )}
+        
+        {user ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginLeft: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', color: 'var(--text-main)', fontWeight: 600 }}>
+              {user.profilePic ? (
+                <img src={user.profilePic} alt={user.name} className="user-avatar-nav" />
+              ) : (
+                <div className="user-avatar-initials">{getInitials(user.name)}</div>
+              )}
+              <span className="user-name-span">{getDisplayName()}</span>
+            </div>
+            
+            <button onClick={logout} className="btn btn-secondary" style={{ padding: '6px 12px', fontSize: '0.85rem' }}>
+              <LogOut size={14} />
+              <span className="btn-text">Sign Out</span>
+            </button>
+          </div>
         ) : (
           <a href="#/login" className="btn btn-primary" style={{ padding: '8px 16px', fontSize: '0.9rem' }}>
             Get Started

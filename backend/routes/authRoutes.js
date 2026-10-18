@@ -4,6 +4,7 @@ const { supabase, getAuthClient, mapProfile } = require('../lib/supabase');
 const { protect } = require('../middleware/auth');
 const { uploadFile } = require('../services/storageService');
 const emailService = require('../services/emailService');
+const { curateAuthError } = require('../utils/curatedErrors');
 
 /**
  * @route   POST /api/auth/register
@@ -67,10 +68,8 @@ router.post('/register', async (req, res) => {
     });
 
     if (authError) {
-      if (authError.message && authError.message.toLowerCase().includes('already registered')) {
-        return res.status(400).json({ message: 'User already exists' });
-      }
-      return res.status(400).json({ message: authError.message });
+      const curated = curateAuthError(authError);
+      return res.status(curated.status).json({ message: curated.message, code: curated.code });
     }
 
     const userId = authData.user.id;
@@ -147,7 +146,8 @@ router.post('/register', async (req, res) => {
     });
   } catch (error) {
     console.error('Registration error:', error.message);
-    res.status(500).json({ message: 'Server error during registration. Please try again.' });
+    const curated = curateAuthError(error);
+    res.status(curated.status).json({ message: curated.message, code: curated.code });
   }
 });
 
@@ -166,7 +166,8 @@ router.post('/login', async (req, res) => {
     });
 
     if (error || !data?.user) {
-      return res.status(401).json({ message: error?.message || 'Invalid email or password' });
+      const curated = curateAuthError(error || 'Invalid email or password');
+      return res.status(curated.status).json({ message: curated.message, code: curated.code });
     }
 
     const userId = data.user.id;
@@ -199,7 +200,8 @@ router.post('/login', async (req, res) => {
     });
   } catch (error) {
     console.error('Login error:', error.message);
-    res.status(500).json({ message: 'Server error during login. Please try again.' });
+    const curated = curateAuthError(error);
+    res.status(curated.status).json({ message: curated.message, code: curated.code });
   }
 });
 

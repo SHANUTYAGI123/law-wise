@@ -145,7 +145,7 @@ async function sendTestEmail(toEmail) {
 async function sendSignupNotification(email, name, role) {
   let roleText = '';
   let dashboardInstructions = '';
-  
+
   if (role === 'admin') {
     roleText = 'an Administrator';
     dashboardInstructions = 'You can now log in to review lawyer registrations, manage system settings, and coordinate legal consultations.';
@@ -159,7 +159,7 @@ async function sendSignupNotification(email, name, role) {
 
   const subject = `Welcome to LawWise, ${name}!`;
   const text = `Welcome to LawWise, ${name}! Your account has been registered successfully as ${role === 'lawyer' ? 'a lawyer (pending approval)' : role}.\n\nInstructions: ${dashboardInstructions}`;
-  
+
   const html = `
     <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; padding: 25px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff; color: #1e293b;">
       <div style="text-align: center; margin-bottom: 25px;">
@@ -198,7 +198,7 @@ async function sendLoginNotification(email, name, role) {
   const loginTime = new Date().toLocaleString('en-US', { timeZone: 'UTC' }) + ' UTC';
   const subject = `LawWise: New Login Detected`;
   const text = `Hello ${name},\n\nWe detected a new login to your LawWise ${role} account on ${loginTime}.\n\nIf this was not you, please secure your account by changing your password immediately.`;
-  
+
   const html = `
     <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; padding: 25px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff; color: #1e293b;">
       <div style="text-align: center; margin-bottom: 25px;">
@@ -232,7 +232,7 @@ async function sendLoginNotification(email, name, role) {
 async function sendLawyerPendingApprovalNotification(adminEmail, adminName, lawyerName, practiceArea, barNumber) {
   const subject = `LawWise: Action Required - Approve Profile for Adv. ${lawyerName}`;
   const text = `Hello Admin ${adminName},\n\nA new lawyer, Adv. ${lawyerName} (${practiceArea}), has signed up on LawWise and is pending approval.\n\nBar Registration: ${barNumber}\n\nPlease log in to the admin panel to review and approve their profile.`;
-  
+
   const html = `
     <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; padding: 25px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff; color: #1e293b;">
       <div style="text-align: center; margin-bottom: 25px;">
@@ -283,7 +283,7 @@ async function sendLawyerPendingApprovalNotification(adminEmail, adminName, lawy
 async function sendLawyerApprovedNotification(email, lawyerName) {
   const subject = `LawWise: Your Advocate Profile Has Been Approved!`;
   const text = `Hello Adv. ${lawyerName},\n\nWe are excited to inform you that your lawyer account has been approved by the administration.\n\nYou can now log in, configure your consulting availability slots, and start receiving consultations from clients.\n\nThank you,\nLawWise Operations Team`;
-  
+
   const html = `
     <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; padding: 25px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff; color: #1e293b;">
       <div style="text-align: center; margin-bottom: 25px;">
@@ -322,7 +322,7 @@ async function sendLawyerApprovedNotification(email, lawyerName) {
 async function sendClientBookingAndPaymentNotification(email, clientName, lawyerName, date, time, fee) {
   const subject = `LawWise: Booking & Payment Confirmed - Adv. ${lawyerName}`;
   const text = `Hello ${clientName},\n\nYour consultation booking and payment has been confirmed.\n\nDetails:\nLawyer: Adv. ${lawyerName}\nDate: ${date}\nTime: ${time}\nAmount Paid: INR ${fee}\n\nPlease log in to your dashboard to access the consultation room.`;
-  
+
   const html = `
     <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; padding: 25px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff; color: #1e293b;">
       <div style="text-align: center; margin-bottom: 25px;">
@@ -379,7 +379,7 @@ async function sendClientBookingAndPaymentNotification(email, clientName, lawyer
 async function sendLawyerBookingAndPaymentNotification(email, lawyerName, clientName, date, time, fee) {
   const subject = `LawWise: New Booking & Consultation Credit - ${clientName}`;
   const text = `Hello Adv. ${lawyerName},\n\nA client, ${clientName}, has booked a consultation slot with you.\n\nDetails:\nClient: ${clientName}\nDate: ${date}\nTime: ${time}\nEarnings Credited: INR ${fee}\n\nPlease be ready to join the consultation room in your dashboard at the scheduled time.`;
-  
+
   const html = `
     <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; padding: 25px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff; color: #1e293b;">
       <div style="text-align: center; margin-bottom: 25px;">
@@ -435,12 +435,12 @@ async function sendLawyerBookingAndPaymentNotification(email, lawyerName, client
  */
 async function sendCancellationNotification(email, recipientName, lawyerName, date, time, reason = '', refunded = false) {
   const subject = refunded ? 'LawWise: Consultation Cancelled & Refund Initiated' : 'LawWise: Consultation Cancelled';
-  const refundStatusText = refunded 
-    ? 'A full refund has been initiated to your original payment method. It may take 5-7 business days to reflect.' 
+  const refundStatusText = refunded
+    ? 'A full refund has been initiated to your original payment method. It may take 5-7 business days to reflect.'
     : 'If you paid for this consultation, please contact support or check your dashboard for refund details.';
 
   const text = `Hello ${recipientName},\n\nYour consultation with Adv. ${lawyerName} on ${date} at ${time} has been cancelled.\nReason: ${reason || 'Not specified'}\n\n${refundStatusText}\n\nBest regards,\nLawWise Support Team`;
-  
+
   const html = `
     <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px; background-color: #ffffff; color: #1e293b;">
       <h2 style="color: #ef4444; font-size: 20px; font-weight: 600; margin-top: 0;">Consultation Cancelled</h2>
@@ -466,7 +466,7 @@ async function sendCancellationNotification(email, recipientName, lawyerName, da
 async function sendLegalOpinionReadyNotification(email, clientName, lawyerName) {
   const subject = 'LawWise: Digital Legal Opinion Ready';
   const text = `Hello ${clientName},\n\nAdv. ${lawyerName} has issued your digital legal opinion.\n\nYou can view the summary and download the PDF from your booking history on the LawWise portal.\n\nBest regards,\nLawWise Support Team`;
-  
+
   const html = `
     <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px; background-color: #ffffff; color: #1e293b;">
       <h2 style="color: #1e3a8a; font-size: 20px; font-weight: 600; margin-top: 0;">Legal Opinion Issued</h2>

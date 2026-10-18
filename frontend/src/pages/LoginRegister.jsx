@@ -1,6 +1,20 @@
 import React, { useState } from 'react';
 import { useAuth } from '../App';
-import { Eye, EyeOff, KeyRound, Mail, User as UserIcon, ShieldCheck, IndianRupee } from 'lucide-react';
+import { 
+  Eye, 
+  EyeOff, 
+  KeyRound, 
+  Mail, 
+  User as UserIcon, 
+  ShieldCheck, 
+  IndianRupee,
+  AlertCircle,
+  Clock,
+  RotateCcw,
+  ArrowRight,
+  ShieldAlert
+} from 'lucide-react';
+import { curateErrorMessage } from '../utils/curatedErrors';
 
 // ─── Practice Area → Fee Guidance Map ──────────────────────────────────────────
 // min: minimum accepted fee (INR), suggested: auto-filled default, max: upper hint
@@ -21,7 +35,7 @@ export default function LoginRegister() {
   const [isLogin, setIsLogin] = useState(true);
   const [role, setRole] = useState('client'); // client, lawyer, admin
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState('');
+  const [curatedError, setCuratedError] = useState(null);
   const [loading, setLoading] = useState(false);
 
   // Form Fields
@@ -48,8 +62,8 @@ export default function LoginRegister() {
   };
 
   const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
+    if (e && e.preventDefault) e.preventDefault();
+    setCuratedError(null);
     setLoading(true);
 
     try {
@@ -79,8 +93,8 @@ export default function LoginRegister() {
         window.location.hash = '#/dashboard';
       }
     } catch (err) {
-      console.error(err);
-      setError(err.message || 'Authentication failed. Please check your credentials.');
+      console.error('Authentication attempt notice:', err);
+      setCuratedError(curateErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -104,7 +118,7 @@ export default function LoginRegister() {
         <div style={{ display: 'flex', borderBottom: '1px solid var(--border-color)', marginBottom: '24px' }}>
           <button 
             type="button" 
-            onClick={() => { setIsLogin(true); setError(''); }}
+            onClick={() => { setIsLogin(true); setCuratedError(null); }}
             style={{ 
               flex: 1, 
               padding: '12px', 
@@ -121,7 +135,7 @@ export default function LoginRegister() {
           </button>
           <button 
             type="button" 
-            onClick={() => { setIsLogin(false); setError(''); }}
+            onClick={() => { setIsLogin(false); setCuratedError(null); }}
             style={{ 
               flex: 1, 
               padding: '12px', 
@@ -145,9 +159,62 @@ export default function LoginRegister() {
           {isLogin ? 'Access your legal consultation portal' : 'Register to consult top legal experts, manage practice, or supervise the platform'}
         </p>
 
-        {error && (
-          <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', padding: '12px', borderRadius: '8px', fontSize: '0.85rem', marginBottom: '20px' }}>
-            {error}
+        {curatedError && (
+          <div className={`curated-alert ${
+            curatedError.type === 'service_standby' ? 'curated-alert-standby' :
+            curatedError.type === 'user_exists' ? 'curated-alert-user-exists' :
+            curatedError.type === 'validation' ? 'curated-alert-warning' :
+            curatedError.type === 'network' ? 'curated-alert-network' :
+            'curated-alert-error'
+          }`}>
+            <div className="curated-alert-header">
+              <div className="curated-alert-icon">
+                {curatedError.type === 'service_standby' && <Clock size={18} color="#b45309" />}
+                {curatedError.type === 'user_exists' && <UserIcon size={18} color="#1d4ed8" />}
+                {curatedError.type === 'unauthorized' && <ShieldAlert size={18} color="#b91c1c" />}
+                {curatedError.type === 'validation' && <AlertCircle size={18} color="#b45309" />}
+                {curatedError.type === 'network' && <RotateCcw size={18} color="#475569" />}
+                {curatedError.type !== 'service_standby' && 
+                 curatedError.type !== 'user_exists' && 
+                 curatedError.type !== 'unauthorized' && 
+                 curatedError.type !== 'validation' && 
+                 curatedError.type !== 'network' && <AlertCircle size={18} color="#dc2626" />}
+              </div>
+              <span className="curated-alert-title">{curatedError.title}</span>
+            </div>
+
+            <div className="curated-alert-body">
+              {curatedError.message}
+            </div>
+
+            {/* Contextual Action Buttons */}
+            {curatedError.isUserExists && (
+              <div className="curated-alert-actions">
+                <button
+                  type="button"
+                  className="curated-alert-btn"
+                  onClick={() => {
+                    setIsLogin(true);
+                    setCuratedError(null);
+                  }}
+                >
+                  Switch to Sign In <ArrowRight size={14} />
+                </button>
+              </div>
+            )}
+
+            {curatedError.canRetry && (
+              <div className="curated-alert-actions">
+                <button
+                  type="button"
+                  className="curated-alert-btn"
+                  onClick={(e) => handleSubmit(e)}
+                  disabled={loading}
+                >
+                  <RotateCcw size={14} /> {loading ? 'Retrying...' : 'Retry Now'}
+                </button>
+              </div>
+            )}
           </div>
         )}
 

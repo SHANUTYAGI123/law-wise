@@ -3,9 +3,11 @@ import Home from './pages/Home';
 import LoginRegister from './pages/LoginRegister';
 import ClientDashboard from './pages/ClientDashboard';
 import LawyerDashboard from './pages/LawyerDashboard';
+import LawyerHome from './pages/LawyerHome';
 import AdminDashboard from './pages/AdminDashboard';
 import { PrivacyPolicy, TermsAndConditions, RefundPolicy, ContactPage, FAQPage } from './pages/LegalPages';
 import Navbar from './components/Navbar';
+import { safeParseResponse } from './utils/curatedErrors';
 
 // ─── Authentication Context ────────────────────────────────────────────────────
 export const AuthContext = createContext();
@@ -78,8 +80,9 @@ export default function App() {
         const res = await fetch(`${API_URL}/auth/me`, {
           headers: { Authorization: `Bearer ${token}` }
         });
-        if (res.ok) {
-          setUser(await res.json());
+        const { ok, data } = await safeParseResponse(res);
+        if (ok) {
+          setUser(data);
         } else {
           // Token expired or invalid — clear everything
           localStorage.removeItem('token');
@@ -109,13 +112,19 @@ export default function App() {
 
   // ── Auth Operations (stable via useCallback) ──────────────────────────────────
   const login = useCallback(async (email, password) => {
-    const res = await fetch(`${API_URL}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || 'Login failed');
+    let res;
+    try {
+      res = await fetch(`${API_URL}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password })
+      });
+    } catch {
+      throw new Error('Unable to connect to the LawWise server. Please verify your backend server is running and check your connection.');
+    }
+
+    const { ok, data } = await safeParseResponse(res);
+    if (!ok) throw new Error(data?.message || data?.error || 'Login failed');
 
     localStorage.setItem('token', data.token);
     setToken(data.token);
@@ -125,7 +134,8 @@ export default function App() {
       const meRes = await fetch(`${API_URL}/auth/me`, {
         headers: { Authorization: `Bearer ${data.token}` }
       });
-      setUser(meRes.ok ? await meRes.json() : data);
+      const meParsed = await safeParseResponse(meRes);
+      setUser(meParsed.ok ? meParsed.data : data);
     } catch {
       setUser(data);
     }
@@ -133,13 +143,19 @@ export default function App() {
   }, []);
 
   const register = useCallback(async (userData) => {
-    const res = await fetch(`${API_URL}/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(userData)
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || 'Registration failed');
+    let res;
+    try {
+      res = await fetch(`${API_URL}/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(userData)
+      });
+    } catch {
+      throw new Error('Unable to connect to the LawWise server. Please verify your backend server is running and check your connection.');
+    }
+
+    const { ok, data } = await safeParseResponse(res);
+    if (!ok) throw new Error(data?.message || data?.error || 'Registration failed');
 
     localStorage.setItem('token', data.token);
     setToken(data.token);
@@ -149,7 +165,8 @@ export default function App() {
       const meRes = await fetch(`${API_URL}/auth/me`, {
         headers: { Authorization: `Bearer ${data.token}` }
       });
-      setUser(meRes.ok ? await meRes.json() : data);
+      const meParsed = await safeParseResponse(meRes);
+      setUser(meParsed.ok ? meParsed.data : data);
     } catch {
       setUser(data);
     }
@@ -177,7 +194,15 @@ export default function App() {
     switch (currentHash) {
       case '#/':
       case '#/home':
+        if (user && user.role === 'lawyer' && viewParams?.view !== 'client-catalog') {
+          return <LawyerHome API_URL={API_URL} />;
+        }
         return <Home API_URL={API_URL} />;
+
+      case '#/for-lawyers':
+      case '#/lawyers':
+      case '#/lawyer-home':
+        return <LawyerHome API_URL={API_URL} isPublicLanding={!user || user.role !== 'lawyer'} />;
 
       case '#/login':
         if (user) return null; // redirect handled in useEffect above
@@ -252,6 +277,7 @@ function SiteFooter() {
           <div className="footer-col">
             <div className="footer-col-title">Platform</div>
             <a href="#/" className="footer-link">Home</a>
+            <a href="#/for-lawyers" className="footer-link">For Advocates</a>
             <a href="#/login" className="footer-link">Sign In</a>
             <a href="#/login" className="footer-link">Register</a>
             <a href="#/dashboard" className="footer-link">Dashboard</a>
