@@ -131,7 +131,7 @@ LawWise/
 3.  Configure variables in `.env`:
     ```env
     PORT=5050
-    ADMIN_SECRET_KEY=LAWWISE_ADMIN_2026
+    ADMIN_SECRET_KEY=your_secure_admin_passcode_here
     
     # Supabase Credentials (from Supabase Dashboard)
     SUPABASE_URL=https://<your-project-id>.supabase.co

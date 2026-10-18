@@ -107,7 +107,7 @@ async function runTests() {
         email: adminEmail,
         password: 'AdminPassword123!',
         role: 'admin',
-        adminSecretKey: process.env.ADMIN_SECRET_KEY || 'LAWWISE_ADMIN_2026'
+        adminSecretKey: process.env.ADMIN_SECRET_KEY || 'test_admin_passcode_local_only'
       })
     });
     const adminData = await adminRes.json();

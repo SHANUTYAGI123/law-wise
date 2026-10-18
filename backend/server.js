@@ -33,8 +33,8 @@ const corsOptions = {
     if (isOriginAllowed(origin)) {
       callback(null, true);
     } else {
-      console.warn(`[CORS Notice] Origin: ${origin}`);
-      callback(null, true); // Fallback gracefully instead of hard crashing
+      console.warn(`[CORS Blocked] Origin: ${origin}`);
+      callback(new Error('Not allowed by CORS'));
     }
   },
   credentials: true,

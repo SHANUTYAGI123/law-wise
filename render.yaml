@@ -14,7 +14,7 @@ services:
       - key: PORT
         value: 5050
       - key: ADMIN_SECRET_KEY
-        value: LAWWISE_ADMIN_2026
+        sync: false
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SECRET_KEY

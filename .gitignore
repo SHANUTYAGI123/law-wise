@@ -4,15 +4,35 @@ backend/node_modules/
 frontend/node_modules/
 ai-service/venv/
 venv/
+# Environment and Secret files
 .env
 .env.*
 !.env.example
+*.env
+*.env.*
+!*.env.example
 backend/.env
 backend/.env.*
 !backend/.env.example
 frontend/.env
 frontend/.env.*
 !frontend/.env.example
+ai-service/.env
+ai-service/.env.*
+!ai-service/.env.example
+
+# Secret keys, certificates, and credentials
+*.pem
+*.key
+*.cert
+*.crt
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+*.token
+credentials.json
+service-account.json
 
 # Build outputs
 dist/
