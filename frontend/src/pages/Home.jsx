@@ -10,6 +10,7 @@ export default function Home({ API_URL }) {
   // Lawyer Listings
   const [lawyers, setLawyers] = useState([]);
   const [loadingLawyers, setLoadingLawyers] = useState(true);
+  const [isWakingUp, setIsWakingUp] = useState(false);
   
   // Search & Filter State
   const [practiceArea, setPracticeArea] = useState('');
@@ -85,6 +86,17 @@ export default function Home({ API_URL }) {
   useEffect(() => {
     fetchLawyers();
   }, [practiceArea, language, maxFee]);
+
+  // Provide user feedback during Render free-tier cold starts
+  useEffect(() => {
+    let timer;
+    if (loadingLawyers) {
+      timer = setTimeout(() => setIsWakingUp(true), 3500);
+    } else {
+      setIsWakingUp(false);
+    }
+    return () => clearTimeout(timer);
+  }, [loadingLawyers]);
 
   const fetchLawyers = async () => {
     setLoadingLawyers(true);
@@ -673,8 +685,13 @@ export default function Home({ API_URL }) {
         {/* Lawyer Grid */}
         {loadingLawyers ? (
           <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--text-muted)' }}>
-            <div style={{ width: '30px', height: '30px', border: '3px solid rgba(15, 118, 110, 0.15)', borderTopColor: 'var(--primary)', borderRadius: '50%', animation: 'spin 1s linear infinite', margin: '0 auto 12px' }}></div>
-            <p>Scanning legal registries...</p>
+            <div style={{ width: '32px', height: '32px', border: '3px solid rgba(15, 118, 110, 0.15)', borderTopColor: 'var(--primary)', borderRadius: '50%', animation: 'spin 1s linear infinite', margin: '0 auto 14px' }}></div>
+            <p style={{ fontWeight: 600, fontSize: '1rem', color: 'var(--text-main)', margin: '0 0 6px' }}>Scanning legal registries...</p>
+            {isWakingUp && (
+              <p style={{ fontSize: '0.85rem', color: 'var(--primary)', maxWidth: '440px', margin: '8px auto 0', lineHeight: '1.45' }}>
+                ⚡ Connecting to live legal database. On free-tier cloud instances, waking the server from idle mode may take ~30–50 seconds on your first request.
+              </p>
+            )}
           </div>
         ) : filteredLawyers.length === 0 ? (
           <div className="glass-panel" style={{ padding: '60px', textAlign: 'center', color: 'var(--text-muted)' }}>
