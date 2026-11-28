@@ -102,8 +102,12 @@ export default function ClientDashboard({ API_URL }) {
     return list;
   }, [hiredLawyerMap, availableLawyers]);
 
-  const fetchMyReports = async () => {
-    setLoadingReports(true);
+  // Polling ref to handle background status updates without multiple intervals
+  const pollingRef = React.useRef(null);
+  const [retryingId, setRetryingId] = useState(null);
+
+  const fetchMyReports = async (isBackground = false) => {
+    if (!isBackground) setLoadingReports(true);
     try {
       const res = await fetch(`${API_URL}/reports`, {
         headers: { 'Authorization': `Bearer ${token}` }
@@ -111,13 +115,35 @@ export default function ClientDashboard({ API_URL }) {
       if (res.ok) {
         const data = await res.json();
         setReports(data);
+
+        // Keep selectedReport synchronized if open in modal
+        setSelectedReport(prev => {
+          if (!prev) return null;
+          const fresh = data.find(r => (r._id || r.id) === (prev._id || prev.id));
+          return fresh || prev;
+        });
+
+        // If any report is currently processing, poll periodically
+        const hasProcessing = data.some(r => r.status === 'processing');
+        if (hasProcessing) {
+          if (pollingRef.current) clearTimeout(pollingRef.current);
+          pollingRef.current = setTimeout(() => {
+            fetchMyReports(true);
+          }, 3000);
+        }
       }
     } catch (err) {
       console.error('Error loading reports:', err);
     } finally {
-      setLoadingReports(false);
+      if (!isBackground) setLoadingReports(false);
     }
   };
+
+  useEffect(() => {
+    return () => {
+      if (pollingRef.current) clearTimeout(pollingRef.current);
+    };
+  }, []);
 
   const handlePdfUpload = async (e) => {
     const file = e.target.files[0];
@@ -139,7 +165,7 @@ export default function ClientDashboard({ API_URL }) {
     const reader = new FileReader();
     reader.onload = async () => {
       try {
-        setUploadProgress('AI is extracting text and analyzing document findings...');
+        setUploadProgress('Uploading document...');
         const base64 = reader.result;
         
         const chosen = lawyerOptions.find(l => l.id === uploadLawyerId);
@@ -169,9 +195,14 @@ export default function ClientDashboard({ API_URL }) {
             : uploadLawyerId
               ? `Privileged confidentiality assigned exclusively to Adv. ${assignedName}.`
               : 'Stored privately in your personal vault (no advocate access).';
-          alert(`Document analyzed successfully!\n\n${targetMsg}`);
+
+          if (res.status === 202 || data.status === 'processing') {
+            alert(`Document uploaded! AI analysis has started in the background.\n\n${targetMsg}\n\nThe findings will appear automatically when analysis completes.`);
+          } else {
+            alert(`Document analyzed successfully!\n\n${targetMsg}`);
+          }
         } else {
-          alert(data.message || 'Failed to analyze report.');
+          alert(data.message || 'Failed to upload and analyze report.');
         }
       } catch (err) {
         console.error(err);
@@ -179,14 +210,41 @@ export default function ClientDashboard({ API_URL }) {
       } finally {
         setUploading(false);
         setUploadProgress('');
+        if (e.target) e.target.value = '';
       }
     };
     reader.onerror = () => {
       alert('Error reading PDF file.');
       setUploading(false);
       setUploadProgress('');
+      if (e.target) e.target.value = '';
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleRetryReport = async (reportId) => {
+    setRetryingId(reportId);
+    try {
+      const res = await fetch(`${API_URL}/reports/${reportId}/retry`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      const data = await res.json();
+      if (res.ok) {
+        fetchMyReports();
+        alert('AI analysis restarted in background. Status will update automatically.');
+      } else {
+        alert(data.message || 'Failed to restart document analysis.');
+      }
+    } catch (err) {
+      console.error('Retry report error:', err);
+      alert('Network error attempting to restart analysis.');
+    } finally {
+      setRetryingId(null);
+    }
   };
 
   const handleUpdateDocumentPermission = async (reportId, newLawyerId) => {
@@ -941,17 +999,31 @@ export default function ClientDashboard({ API_URL }) {
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '20px' }}>
                 {reports.map(report => {
+                  const reportId = report._id || report.id;
+                  const isProcessing = report.status === 'processing';
+                  const isFailed = report.status === 'failed';
+                  const isCompleted = !isProcessing && !isFailed;
+
                   const severityColors = {
                     low: { bg: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.3)', text: '#10b981' },
                     medium: { bg: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.3)', text: '#f59e0b' },
                     high: { bg: 'rgba(249, 115, 22, 0.12)', border: '1px solid rgba(249, 115, 22, 0.3)', text: '#f97316' },
                     critical: { bg: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.4)', text: '#ef4444', pulse: true }
                   };
-                  const color = severityColors[report.analysis?.severity] || { bg: 'rgba(100, 116, 139, 0.12)', border: '1px solid rgba(100, 116, 139, 0.3)', text: '#64748b' };
+                  
+                  let badge = { text: `${report.analysis?.severity || "Normal"} Severity`, bg: 'rgba(100, 116, 139, 0.12)', border: '1px solid rgba(100, 116, 139, 0.3)', color: '#64748b' };
+                  if (isProcessing) {
+                    badge = { text: 'Analyzing...', bg: 'rgba(59, 130, 246, 0.15)', border: '1px solid rgba(59, 130, 246, 0.4)', color: '#3b82f6', pulse: true };
+                  } else if (isFailed) {
+                    badge = { text: 'Analysis Failed', bg: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.4)', color: '#ef4444' };
+                  } else if (severityColors[report.analysis?.severity]) {
+                    const c = severityColors[report.analysis?.severity];
+                    badge = { text: `${report.analysis?.severity} Severity`, bg: c.bg, border: c.border, color: c.text, pulse: c.pulse };
+                  }
                   
                   return (
                     <div 
-                      key={report._id} 
+                      key={reportId} 
                       className="glass-panel" 
                       style={{ 
                         padding: '20px', 
@@ -959,15 +1031,19 @@ export default function ClientDashboard({ API_URL }) {
                         flexDirection: 'column', 
                         justifyContent: 'space-between',
                         gap: '14px',
-                        border: color.pulse ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid var(--border-color)',
-                        boxShadow: color.pulse ? '0 0 12px rgba(239, 68, 68, 0.08)' : 'none'
+                        border: isFailed 
+                          ? '1px solid rgba(239, 68, 68, 0.3)' 
+                          : isProcessing 
+                            ? '1px solid rgba(59, 130, 246, 0.4)' 
+                            : (badge.pulse ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid var(--border-color)'),
+                        boxShadow: badge.pulse ? '0 0 12px rgba(239, 68, 68, 0.08)' : 'none'
                       }}
                     >
                       <div>
-                        {/* Header: Report Type & Severity Badge */}
+                        {/* Header: Report Type & Status / Severity Badge */}
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                           <span style={{ fontSize: '0.8rem', fontWeight: 800, textTransform: 'uppercase', color: 'var(--primary)', letterSpacing: '0.05em' }}>
-                            {report.analysis?.document_type || "Legal Analysis"}
+                            {isProcessing ? 'AI Processing' : (report.analysis?.document_type || "Legal Analysis")}
                           </span>
                           <span 
                             style={{ 
@@ -976,13 +1052,13 @@ export default function ClientDashboard({ API_URL }) {
                               textTransform: 'uppercase', 
                               padding: '2px 8px', 
                               borderRadius: '12px', 
-                              backgroundColor: color.bg, 
-                              color: color.text,
-                              border: color.border,
-                              animation: color.pulse ? 'pulse-glow 1.5s infinite' : 'none'
+                              backgroundColor: badge.bg, 
+                              color: badge.color, 
+                              border: badge.border,
+                              animation: badge.pulse ? 'pulse-glow 1.5s infinite' : 'none'
                             }}
                           >
-                            {report.analysis?.severity || "Normal"} Severity
+                            {badge.text}
                           </span>
                         </div>
 
@@ -993,13 +1069,24 @@ export default function ClientDashboard({ API_URL }) {
                         
                         {/* Date uploaded */}
                         <p style={{ fontSize: '0.78rem', color: 'var(--text-dim)', margin: '0 0 12px' }}>
-                          Analyzed on {new Date(report.createdAt).toLocaleDateString()}
+                          Uploaded {new Date(report.createdAt).toLocaleDateString()}
                         </p>
 
-                        {/* Quick summary snippet */}
-                        <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: 0, lineClamp: 2, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                          {report.analysis?.summary}
-                        </p>
+                        {/* Quick summary snippet or error/progress notice */}
+                        {isProcessing ? (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#3b82f6', fontSize: '0.85rem', padding: '8px 10px', background: 'rgba(59, 130, 246, 0.06)', borderRadius: '6px' }}>
+                            <span style={{ width: '12px', height: '12px', border: '2px solid rgba(59,130,246,0.3)', borderTopColor: '#3b82f6', borderRadius: '50%', display: 'inline-block', animation: 'spin 1s linear infinite' }} />
+                            <span>AI analysis is in progress...</span>
+                          </div>
+                        ) : isFailed ? (
+                          <div style={{ color: '#ef4444', fontSize: '0.82rem', background: 'rgba(239, 68, 68, 0.06)', padding: '8px 10px', borderRadius: '6px', border: '1px solid rgba(239, 68, 68, 0.2)' }}>
+                            <strong>Analysis issue:</strong> {report.error || 'AI document analysis could not be completed.'}
+                          </div>
+                        ) : (
+                          <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: 0, lineClamp: 2, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                            {report.analysis?.summary}
+                          </p>
+                        )}
                       </div>
 
                       {/* Privileged Sharing Badge & Quick Reassign */}
@@ -1030,7 +1117,7 @@ export default function ClientDashboard({ API_URL }) {
                             <Lock size={12} />
                             {report.assignedLawyerId === 'all' ? 'Shared with All Advocates' : report.assignedLawyerId ? `Privileged: Adv. ${report.assignedLawyerName || 'Lawyer'}` : 'Confidential (Only Me)'}
                           </span>
-                          {updatingPermId === report._id && (
+                          {updatingPermId === reportId && (
                             <span style={{ fontSize: '0.7rem', color: 'var(--primary)' }}>Saving...</span>
                           )}
                         </div>
@@ -1039,8 +1126,8 @@ export default function ClientDashboard({ API_URL }) {
                           <label style={{ fontSize: '0.73rem', color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>Access:</label>
                           <select 
                             value={report.assignedLawyerId || ''} 
-                            onChange={(e) => handleUpdateDocumentPermission(report._id, e.target.value)}
-                            disabled={updatingPermId === report._id}
+                            onChange={(e) => handleUpdateDocumentPermission(reportId, e.target.value)}
+                            disabled={updatingPermId === reportId}
                             style={{ 
                               width: '100%', 
                               fontSize: '0.76rem', 
@@ -1066,14 +1153,14 @@ export default function ClientDashboard({ API_URL }) {
                       {/* Footer Actions */}
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border-color)', paddingTop: '12px', marginTop: '4px' }}>
                         <button 
-                          onClick={() => handleDeleteReport(report._id)} 
+                          onClick={() => handleDeleteReport(reportId)} 
                           style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', padding: '4px' }}
                           title="Delete Report"
                         >
                           <Trash2 size={16} />
                         </button>
 
-                        <div style={{ display: 'flex', gap: '8px' }}>
+                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                           {report.fileUrl && (
                             <a 
                               href={report.fileUrl} 
@@ -1084,6 +1171,16 @@ export default function ClientDashboard({ API_URL }) {
                             >
                               View PDF
                             </a>
+                          )}
+                          {isFailed && (
+                            <button
+                              onClick={() => handleRetryReport(reportId)}
+                              disabled={retryingId === reportId}
+                              className="btn btn-secondary"
+                              style={{ padding: '4px 10px', fontSize: '0.75rem', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.3)' }}
+                            >
+                              {retryingId === reportId ? 'Retrying...' : 'Retry'}
+                            </button>
                           )}
                           <button 
                             onClick={() => {
@@ -1320,30 +1417,68 @@ export default function ClientDashboard({ API_URL }) {
               </div>
             </div>
 
-            {/* Modal Inside Navigation Tabs */}
-            <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
-              <button 
-                onClick={() => setDetailTab('insights')} 
-                className={`btn ${detailTab === 'insights' ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ padding: '6px 14px', fontSize: '0.8rem', borderRadius: '8px' }}
-              >
-                Summary & Insights
-              </button>
-              <button 
-                onClick={() => setDetailTab('findings')} 
-                className={`btn ${detailTab === 'findings' ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ padding: '6px 14px', fontSize: '0.8rem', borderRadius: '8px' }}
-              >
-                Key Issues ({selectedReport.analysis?.key_issues?.length || 0})
-              </button>
-              <button 
-                onClick={() => setDetailTab('chat')} 
-                className={`btn ${detailTab === 'chat' ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ padding: '6px 14px', fontSize: '0.8rem', borderRadius: '8px' }}
-              >
-                Ask Document AI Chat
-              </button>
-            </div>
+            {selectedReport.status === 'processing' ? (
+              <div style={{ padding: '36px 20px', textAlign: 'center', background: 'rgba(59, 130, 246, 0.05)', borderRadius: '12px', border: '1px solid rgba(59, 130, 246, 0.2)' }}>
+                <div style={{ width: '36px', height: '36px', border: '3px solid rgba(59,130,246,0.2)', borderTopColor: '#3b82f6', borderRadius: '50%', margin: '0 auto 16px', animation: 'spin 1s linear infinite' }} />
+                <h4 style={{ color: '#3b82f6', margin: '0 0 8px', fontSize: '1.1rem' }}>AI Document Analysis In Progress</h4>
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', maxWidth: '500px', margin: '0 auto 8px' }}>
+                  Your document is currently being analyzed by our legal AI engine. Findings and issues will update automatically once completed.
+                </p>
+                <span style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>Typically takes 15–30 seconds.</span>
+              </div>
+            ) : selectedReport.status === 'failed' ? (
+              <div style={{ padding: '24px', background: 'rgba(239, 68, 68, 0.06)', borderRadius: '12px', border: '1px solid rgba(239, 68, 68, 0.25)', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#ef4444' }}>
+                  <AlertTriangle size={24} />
+                  <h4 style={{ margin: 0, fontSize: '1.05rem', color: '#ef4444' }}>Analysis Could Not Be Completed</h4>
+                </div>
+                <p style={{ margin: 0, color: 'var(--text-main)', fontSize: '0.92rem', lineHeight: '1.5' }}>
+                  {selectedReport.error || 'The AI service encountered an error while analyzing this document.'}
+                </p>
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                  <strong>Recommendations:</strong>
+                  <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
+                    <li>Ensure the document contains readable text and not scanned images without OCR.</li>
+                    <li>Verify the file is not corrupted or password-protected.</li>
+                  </ul>
+                </div>
+                <div style={{ paddingTop: '6px' }}>
+                  <button 
+                    onClick={() => handleRetryReport(selectedReport._id || selectedReport.id)}
+                    disabled={retryingId === (selectedReport._id || selectedReport.id)}
+                    className="btn btn-primary"
+                    style={{ fontSize: '0.85rem', padding: '8px 18px' }}
+                  >
+                    {retryingId === (selectedReport._id || selectedReport.id) ? 'Retrying Analysis...' : 'Retry AI Analysis'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Modal Inside Navigation Tabs */}
+                <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
+                  <button 
+                    onClick={() => setDetailTab('insights')} 
+                    className={`btn ${detailTab === 'insights' ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ padding: '6px 14px', fontSize: '0.8rem', borderRadius: '8px' }}
+                  >
+                    Summary & Insights
+                  </button>
+                  <button 
+                    onClick={() => setDetailTab('findings')} 
+                    className={`btn ${detailTab === 'findings' ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ padding: '6px 14px', fontSize: '0.8rem', borderRadius: '8px' }}
+                  >
+                    Key Issues ({selectedReport.analysis?.key_issues?.length || 0})
+                  </button>
+                  <button 
+                    onClick={() => setDetailTab('chat')} 
+                    className={`btn ${detailTab === 'chat' ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ padding: '6px 14px', fontSize: '0.8rem', borderRadius: '8px' }}
+                  >
+                    Ask Document AI Chat
+                  </button>
+                </div>
 
             {/* CONTENT OF DETAIL TABS */}
             {detailTab === 'insights' && (
@@ -1616,6 +1751,8 @@ export default function ClientDashboard({ API_URL }) {
                 </form>
 
               </div>
+            )}
+              </>
             )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid var(--border-color)', paddingTop: '16px', marginTop: '8px' }}>

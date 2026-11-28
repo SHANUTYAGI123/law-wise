@@ -4,9 +4,20 @@ import logging
 from typing import Optional, List
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pypdf import PdfReader
+from pypdf.errors import PdfStreamError
 import httpx
+
+# Load .env file if present
+_env_path = os.path.join(os.path.dirname(__file__), ".env")
+if os.path.exists(_env_path):
+    with open(_env_path, "r", encoding="utf-8") as _f:
+        for _line in _f:
+            _line = _line.strip()
+            if _line and not _line.startswith("#") and "=" in _line:
+                _k, _v = _line.split("=", 1)
+                os.environ.setdefault(_k.strip(), _v.strip())
 
 # Set up logging
 logging.basicConfig(
@@ -40,17 +51,20 @@ if is_configured:
 else:
     logger.warning("GEMINI_API_KEY / GROK_API_KEY environment variable is not set. Running in MOCK mode.")
 
-# Pydantic schema validation for chat endpoint
+# Configurable timeout settings
+GEMINI_TIMEOUT_SECONDS = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "45.0"))
+
+# Pydantic schema validation for chat endpoint with bounds
 class ChatRequest(BaseModel):
-    report_text: str
-    question: str
+    report_text: str = Field(..., max_length=50000)
+    question: str = Field(..., min_length=1, max_length=2000)
 
 async def call_gemini_api(
     prompt: str,
     system_instruction: Optional[str] = None,
     json_mode: bool = False
 ) -> str:
-    """Makes a direct REST call to the Gemini API using httpx."""
+    """Makes a direct REST call to the Gemini API using httpx with configurable timeout."""
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
     
     payload = {
@@ -77,14 +91,21 @@ async def call_gemini_api(
         
     headers = {"Content-Type": "application/json"}
     
-    async with httpx.AsyncClient(timeout=45.0) as httpx_client:
-        logger.info(f"Posting request to Gemini API (json_mode={json_mode})...")
-        response = await httpx_client.post(url, json=payload, headers=headers)
+    async with httpx.AsyncClient(timeout=GEMINI_TIMEOUT_SECONDS) as httpx_client:
+        logger.info(f"Posting request to Gemini API (json_mode={json_mode}, timeout={GEMINI_TIMEOUT_SECONDS}s)...")
+        try:
+            response = await httpx_client.post(url, json=payload, headers=headers)
+        except httpx.TimeoutException:
+            logger.error(f"Gemini API timed out after {GEMINI_TIMEOUT_SECONDS}s")
+            raise HTTPException(status_code=504, detail=f"Gemini API timed out after {GEMINI_TIMEOUT_SECONDS}s.")
+        except httpx.RequestError as exc:
+            logger.error(f"Gemini API network error: {str(exc)}")
+            raise HTTPException(status_code=502, detail=f"Gemini API connection error: {str(exc)}")
         
         if response.status_code != 200:
             error_detail = response.text
             logger.error(f"Gemini API returned status code {response.status_code}: {error_detail}")
-            raise HTTPException(status_code=502, detail=f"Gemini API error: {error_detail}")
+            raise HTTPException(status_code=502, detail=f"Gemini API error ({response.status_code}): {error_detail}")
             
         res_json = response.json()
         try:
@@ -92,7 +113,7 @@ async def call_gemini_api(
             return text.strip()
         except (KeyError, IndexError) as e:
             logger.error(f"Malformed Gemini response format: {res_json}")
-            raise ValueError("Failed to parse output text from Gemini response structure.")
+            raise HTTPException(status_code=502, detail="Failed to parse output text from Gemini response structure.")
 
 @app.get("/health")
 def health_check():
@@ -124,12 +145,12 @@ async def analyze_report(file: UploadFile = File(...)):
                 extracted_text += f"--- Page {i+1} ---\n{page_text}\n"
     except Exception as e:
         logger.exception("Failed to parse PDF with pypdf")
-        raise HTTPException(status_code=500, detail=f"Failed to extract text from PDF: {str(e)}")
+        raise HTTPException(status_code=400, detail=f"Failed to extract text from PDF: The document may be corrupted, encrypted, or invalid ({str(e)}).")
 
     extracted_text = extracted_text.strip()
     if not extracted_text:
         logger.error("No extractable text found in the uploaded PDF.")
-        raise HTTPException(status_code=400, detail="Uploaded PDF contains no text. Please upload a digital PDF report.")
+        raise HTTPException(status_code=400, detail="Uploaded PDF contains no extractable text. Scanned images are not supported.")
 
     if not GEMINI_API_KEY:
         logger.info("Gemini key not available in environment. Returning simulated mock analysis.")
@@ -207,6 +228,8 @@ async def analyze_report(file: UploadFile = File(...)):
         analysis_json = await call_gemini_with_validation(prompt, tries=2)
         analysis_json["extracted_text"] = extracted_text
         return analysis_json
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception("Failed to analyze legal document via Gemini")
         raise HTTPException(status_code=500, detail=f"Failed to analyze report: {str(e)}")
@@ -243,12 +266,18 @@ async def call_gemini_with_validation(prompt: str, tries: int = 2) -> dict:
                     raise KeyError(f"Missing required key in JSON output: {key}")
             
             return parsed_data
-        except Exception as e:
+        except HTTPException:
+            # Re-raise HTTP exceptions (504 timeouts, 502 connection/Gemini errors) immediately without retrying
+            raise
+        except (json.JSONDecodeError, KeyError) as e:
             logger.warning(f"Failed to parse Gemini response on attempt {attempt+1}: {str(e)}")
             if attempt == tries - 1:
-                raise e
-            # Append retry instruction to prompt
+                raise HTTPException(status_code=502, detail=f"AI returned invalid or incomplete JSON structure: {str(e)}")
             prompt += f"\n\nERROR: Your previous response was invalid JSON or missed some fields. Ensure you output a valid JSON object with the following fields: summary, document_type, severity, key_issues (with finding, value, legal_standard, explanation), potential_issues, recommended_practice_areas, next_steps, requires_urgent_attention, urgent_reason, client_friendly_explanation, disclaimer."
+        except Exception as e:
+            logger.warning(f"Unexpected error in Gemini query attempt {attempt+1}: {str(e)}")
+            if attempt == tries - 1:
+                raise HTTPException(status_code=500, detail=f"AI query failed: {str(e)}")
 
 @app.post("/chat")
 async def chat_about_report(req: ChatRequest):

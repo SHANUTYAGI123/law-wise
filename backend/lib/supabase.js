@@ -181,7 +181,11 @@ function mapLegalOpinion(row) {
 
 function mapReport(row) {
   if (!row) return null;
-  const analysis = row.analysis || {};
+  const analysis = (row.analysis && typeof row.analysis === 'object') ? row.analysis : {};
+  const status = row.status || analysis.status || (analysis.summary && !analysis.error ? 'completed' : (analysis.error ? 'failed' : 'completed'));
+  const error = row.error || analysis.error || null;
+  const errorCode = row.error_code || analysis.errorCode || null;
+
   return {
     ...row,
     id: row.id,
@@ -190,11 +194,15 @@ function mapReport(row) {
     fileName: row.file_name || row.fileName || '',
     fileUrl: row.file_url || row.fileUrl || '',
     extractedText: row.extracted_text || row.extractedText || '',
+    status,
+    error,
+    errorCode,
     analysis: analysis,
     assignedLawyerId: analysis.assignedLawyerId || row.lawyer_id || null,
     assignedLawyerName: analysis.assignedLawyerName || 'Private (Only Me)',
     chatHistory: Array.isArray(row.chat_history) ? row.chat_history : (Array.isArray(row.chatHistory) ? row.chatHistory : []),
-    createdAt: row.created_at
+    createdAt: row.created_at,
+    updatedAt: row.updated_at || row.created_at
   };
 }
 

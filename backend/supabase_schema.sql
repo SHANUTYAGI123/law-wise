@@ -161,12 +161,24 @@ CREATE TABLE IF NOT EXISTS public.reports (
   file_name       text NOT NULL,
   file_url        text NOT NULL DEFAULT '',
   extracted_text  text NOT NULL,
+  status          text NOT NULL DEFAULT 'completed'
+                  CHECK (status IN ('processing', 'completed', 'failed')),
+  error           text,
+  error_code      text,
   analysis        jsonb NOT NULL DEFAULT '{}'::jsonb,
   chat_history    jsonb NOT NULL DEFAULT '[]'::jsonb,
-  created_at      timestamptz NOT NULL DEFAULT now()
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now()
 );
 
+-- Idempotent schema migration for existing deployments
+ALTER TABLE public.reports ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'completed';
+ALTER TABLE public.reports ADD COLUMN IF NOT EXISTS error text;
+ALTER TABLE public.reports ADD COLUMN IF NOT EXISTS error_code text;
+ALTER TABLE public.reports ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+
 CREATE INDEX IF NOT EXISTS reports_client ON public.reports (client_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS reports_status ON public.reports (status);
 
 
 -- ============================================================

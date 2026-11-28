@@ -1,11 +1,14 @@
 require('dotenv').config();
 const express = require('express');
 const http = require('http');
+const path = require('path');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
-const { supabase, mapMessage } = require('./lib/supabase');
+const mongoose = require('mongoose');
+
+const Message = require('./models/Message');
 
 const authRoutes = require('./routes/authRoutes');
 const lawyerRoutes = require('./routes/lawyerRoutes');
@@ -16,6 +19,12 @@ const reportRoutes = require('./routes/reportRoutes');
 
 const app = express();
 const server = http.createServer(app);
+
+// Connect to MongoDB
+const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/lawwise';
+mongoose.connect(MONGODB_URI)
+  .then(() => console.log('⚡ Connected to MongoDB Engine.'))
+  .catch((err) => console.error('MongoDB connection error:', err.message));
 
 // Configure Dynamic CORS for Production & Local Development
 const configuredOrigin = (process.env.FRONTEND_URL || '').replace(/\/$/, '');
@@ -51,6 +60,9 @@ app.use(helmet({
 // Body parser with size limits for base64 uploads
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
+
+// Serve static uploaded files (fallback when local storage is used)
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // ─── Rate Limiters ───────────────────────────────────────────────────────────
 const isDev = process.env.NODE_ENV !== 'production';
@@ -127,17 +139,11 @@ app.get('/api/test-email', emailTestLimiter, async (req, res) => {
 
 // Health Check (accessible at both /health and /api/health)
 const healthHandler = async (req, res) => {
-  let dbStatus = 'disconnected';
-  try {
-    const { error } = await supabase.from('profiles').select('id').limit(1);
-    dbStatus = error ? `error: ${error.message}` : 'connected';
-  } catch (e) {
-    dbStatus = 'disconnected';
-  }
+  const isDbConnected = mongoose.connection.readyState === 1;
   res.json({
     status: 'healthy',
-    database: dbStatus,
-    engine: 'supabase-postgresql',
+    database: isDbConnected ? 'connected' : 'disconnected',
+    engine: 'mongodb',
     uptime: process.uptime(),
     timestamp: new Date().toISOString()
   });
@@ -165,17 +171,10 @@ io.on('connection', (socket) => {
     socket.join(appointmentId);
     console.log(`👤 User [${userId}] joined room: [${appointmentId}]`);
     
-    // Send previous message logs to user from Supabase messages table
+    // Send previous message logs to user from MongoDB messages collection
     try {
-      const { data: chatHistory, error } = await supabase
-        .from('messages')
-        .select('*')
-        .eq('appointment_id', appointmentId)
-        .order('created_at', { ascending: true });
-
-      if (!error && chatHistory) {
-        socket.emit('chat_history', chatHistory.map(mapMessage));
-      }
+      const chatHistory = await Message.find({ appointmentId }).sort({ createdAt: 1 });
+      socket.emit('chat_history', chatHistory);
     } catch (error) {
       console.error('Error fetching chat history on join:', error.message);
     }
@@ -187,26 +186,16 @@ io.on('connection', (socket) => {
       if (!appointmentId || !senderId) return;
       if (!content && !image) return;
 
-      // Persist message to Supabase database
-      const { data: newMessage, error } = await supabase
-        .from('messages')
-        .insert({
-          appointment_id: appointmentId,
-          sender_id: senderId,
-          content: content || '',
-          image: image || ''
-        })
-        .select('*')
-        .single();
+      // Persist message to MongoDB database
+      const newMessage = await Message.create({
+        appointmentId,
+        senderId,
+        content: content || '',
+        image: image || ''
+      });
 
-      if (error) {
-        console.error('Error saving message in Supabase:', error.message);
-        return;
-      }
-
-      const formatted = mapMessage(newMessage);
       // Broadcast message to everyone in the room
-      io.to(appointmentId).emit('receive_message', formatted);
+      io.to(appointmentId).emit('receive_message', newMessage);
       console.log(`💬 Msg from ${senderId} in room ${appointmentId}`);
     } catch (error) {
       console.error('Error saving or broadcasting message:', error.message);
@@ -228,9 +217,7 @@ io.on('connection', (socket) => {
 app.use((err, req, res, next) => {
   console.error('Unhandled error:', err.message);
   const isProd = process.env.NODE_ENV === 'production';
-  const cleanMsg = (err.message && err.message.includes('Project pa')) 
-    ? 'The database service is currently waking up or paused. Please try again shortly.'
-    : (isProd ? 'Internal server error' : err.message);
+  const cleanMsg = isProd ? 'Internal server error' : err.message;
   res.status(err.status || 500).json({
     message: cleanMsg,
     error: cleanMsg,
@@ -242,30 +229,20 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 5050;
 server.listen(PORT, () => {
   console.log(`🚀 LawWise server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
-  console.log(`⚡ Connected to Supabase Engine.`);
-
-  // ─── Supabase Inactivity Keep-Alive Heartbeat (100% Free & Read-Only) ────────
-  // Resets Supabase's 7-day inactivity pause counter without modifying any data.
-  const pingSupabase = async () => {
-    try {
-      if (supabase) {
-        await supabase.from('profiles').select('id').limit(1);
-      }
-    } catch {
-      // Non-blocking, completely silent
-    }
-  };
-  // Initial ping 10 seconds after boot, then every 24 hours
-  setTimeout(pingSupabase, 10000);
-  const keepAliveTimer = setInterval(pingSupabase, 24 * 60 * 60 * 1000);
-  if (keepAliveTimer.unref) keepAliveTimer.unref();
+  console.log(`⚡ Connected to MongoDB Engine.`);
 });
 
 // Graceful shutdown handling
 const gracefulShutdown = (signal) => {
-  console.log(`\n👋 ${signal} received. Closing HTTP server...`);
-  server.close(() => {
+  console.log(`\n👋 ${signal} received. Closing HTTP server and database connection...`);
+  server.close(async () => {
     console.log('🚀 HTTP server closed.');
+    try {
+      await mongoose.connection.close();
+      console.log('🍃 MongoDB connection closed.');
+    } catch (e) {
+      // ignore
+    }
     process.exit(0);
   });
 

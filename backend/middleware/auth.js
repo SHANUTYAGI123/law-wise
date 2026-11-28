@@ -1,4 +1,5 @@
-const { supabase, mapProfile } = require('../lib/supabase');
+const jwt = require('jsonwebtoken');
+const User = require('../models/User');
 
 const protect = async (req, res, next) => {
   let token;
@@ -6,32 +7,17 @@ const protect = async (req, res, next) => {
   if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
     try {
       token = req.headers.authorization.split(' ')[1];
+      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'super_secret_key_lawwise_123!@#');
+      req.user = await User.findById(decoded.id).select('-password');
 
-      // 1. Verify token strictly via native Supabase Auth
-      const { data: authData, error: authError } = await supabase.auth.getUser(token);
-      if (authError || !authData?.user) {
-        return res.status(401).json({ message: 'Not authorized, invalid or expired session token' });
-      }
-
-      const userId = authData.user.id;
-      const userEmail = authData.user.email;
-
-      // 2. Fetch user profile from Supabase profiles table
-      const { data: profile, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .single();
-
-      if (error || !profile) {
+      if (!req.user) {
         return res.status(401).json({ message: 'Not authorized, user profile not found' });
       }
 
-      req.user = mapProfile(profile, userEmail);
       return next();
     } catch (error) {
-      console.error('Auth protect error:', error.message);
-      return res.status(401).json({ message: 'Not authorized, token verification failed' });
+      console.error('JWT Verification Error:', error.message);
+      return res.status(401).json({ message: 'Not authorized, invalid or expired session token' });
     }
   }
 

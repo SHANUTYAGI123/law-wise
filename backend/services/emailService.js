@@ -1,5 +1,4 @@
 const nodemailer = require('nodemailer');
-const { Resend } = require('resend');
 
 // 1. Check for Gmail or Generic SMTP (Nodemailer - 100% Free, sends to anyone)
 const gmailUser = (process.env.GMAIL_USER || process.env.EMAIL_USER || '').trim();
@@ -10,12 +9,8 @@ const smtpPort = parseInt(process.env.SMTP_PORT || '587', 10);
 const smtpUser = (process.env.SMTP_USER || '').trim();
 const smtpPass = (process.env.SMTP_PASS || '').trim();
 
-// 2. Check for Resend API Key (starts with 're_')
-const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
-
 let activeProvider = 'console';
 let smtpTransporter = null;
-let resendClient = null;
 
 if (gmailUser && gmailPass) {
   smtpTransporter = nodemailer.createTransport({
@@ -39,10 +34,6 @@ if (gmailUser && gmailPass) {
   });
   activeProvider = 'smtp';
   console.log(`✉️ Email Service initialized: Custom SMTP (${smtpHost}:${smtpPort}).`);
-} else if (resendApiKey && resendApiKey.startsWith('re_')) {
-  resendClient = new Resend(resendApiKey);
-  activeProvider = 'resend';
-  console.log('✉️ Email Service initialized: Resend API client.');
 } else {
   console.log('✉️ Email Service running in Mock/Console Preview Mode.');
 }
@@ -73,33 +64,8 @@ async function sendEmail({ to, subject, html, text }) {
     }
   }
 
-  // Mode 2: Resend API
-  if (resendClient && activeProvider === 'resend') {
-    const from = (configuredFrom === '' || configuredFrom.includes('@lawwise.com'))
-      ? 'onboarding@resend.dev'
-      : configuredFrom;
-    try {
-      const response = await resendClient.emails.send({
-        from: `"${fromName}" <${from}>`,
-        to,
-        subject,
-        html,
-        text: text || (html ? html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : '')
-      });
-      if (response.error) {
-        console.error(`❌ [RESEND] API error delivering email to ${to}:`, response.error.message);
-        return { success: false, error: response.error.message, provider: 'resend' };
-      }
-      console.log(`✅ [RESEND] Email successfully delivered to ${to} (ID: ${response.data?.id})`);
-      return { success: true, data: response.data, provider: 'resend' };
-    } catch (error) {
-      console.error(`❌ [RESEND] Failed to send email via Resend to ${to}:`, error.message);
-      return { success: false, error: error.message, provider: 'resend' };
-    }
-  }
-
-  // Mode 3: Console / Mock Preview
-  const displayFrom = gmailUser || configuredFrom || 'onboarding@resend.dev';
+  // Mode 2: Console / Mock Preview
+  const displayFrom = gmailUser || configuredFrom || 'notifications@lawwise.io';
   console.log('\n=================== MOCK EMAIL PREVIEW (CONSOLE MODE) ===================');
   console.log(`From:     "${fromName}" <${displayFrom}>`);
   console.log(`To:       ${to}`);

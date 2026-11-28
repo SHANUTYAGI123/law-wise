@@ -1,14 +1,144 @@
 const express = require('express');
 const router = express.Router();
-const { supabase, mapReport } = require('../lib/supabase');
+const Report = require('../models/Report');
 const { protect } = require('../middleware/auth');
 const { uploadFile } = require('../services/storageService');
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
 
+function getTimeoutMs() {
+  return parseInt(process.env.AI_SERVICE_TIMEOUT_MS || '90000', 10);
+}
+
+/**
+ * Core analysis pipeline for MongoDB:
+ * Executes FastAPI /analyze request with configurable timeout, validates genuine AI output,
+ * eliminates false AI success, and updates the Report document in MongoDB.
+ */
+async function runReportAnalysis(reportId, pdfBuffer, fileName, baseAnalysisMeta = {}) {
+  let outcome = {
+    status: 'failed',
+    extracted_text: '',
+    analysis: null,
+    error: null,
+    errorCode: null
+  };
+
+  try {
+    const blob = new Blob([pdfBuffer], { type: 'application/pdf' });
+    const formData = new FormData();
+    formData.append('file', blob, fileName);
+
+    const timeoutMs = getTimeoutMs();
+    console.log(`[AI Analysis] Calling FastAPI at ${AI_SERVICE_URL}/analyze with timeout ${timeoutMs}ms for report ${reportId}...`);
+
+    let aiRes;
+    try {
+      aiRes = await fetch(`${AI_SERVICE_URL}/analyze`, {
+        method: 'POST',
+        body: formData,
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+    } catch (fetchErr) {
+      if (fetchErr.name === 'TimeoutError' || fetchErr.name === 'AbortError') {
+        outcome.status = 'failed';
+        outcome.errorCode = 'AI_TIMEOUT';
+        outcome.error = `AI analysis timed out after ${Math.round(timeoutMs / 1000)} seconds. The document may be complex or the AI service is experiencing high load.`;
+      } else {
+        outcome.status = 'failed';
+        outcome.errorCode = 'AI_SERVICE_ERROR';
+        outcome.error = `AI service is unreachable (${fetchErr.message}).`;
+      }
+      console.warn(`[AI Analysis] Connection failed for report ${reportId}: ${outcome.error}`);
+    }
+
+    if (aiRes) {
+      if (aiRes.ok) {
+        let aiData;
+        try {
+          aiData = await aiRes.json();
+        } catch (jsonErr) {
+          outcome.status = 'failed';
+          outcome.errorCode = 'MALFORMED_OUTPUT';
+          outcome.error = 'AI service returned non-JSON response.';
+        }
+
+        if (aiData) {
+          const rawAnalysis = aiData.analysis || (aiData.summary ? aiData : null);
+          const rawText = aiData.text || aiData.extracted_text || '';
+
+          // Validate required analysis structure
+          if (rawAnalysis && typeof rawAnalysis === 'object' && rawAnalysis.summary) {
+            outcome.status = 'completed';
+            outcome.extracted_text = rawText;
+            outcome.analysis = rawAnalysis;
+          } else {
+            outcome.status = 'failed';
+            outcome.errorCode = 'MALFORMED_OUTPUT';
+            outcome.error = 'AI service response is missing required analysis fields (e.g. summary).';
+          }
+        }
+      } else {
+        let errDetail = '';
+        try {
+          const errJson = await aiRes.json();
+          errDetail = errJson.detail || errJson.message || '';
+        } catch (_) {
+          errDetail = await aiRes.text().catch(() => '');
+        }
+
+        outcome.status = 'failed';
+        if (aiRes.status === 504) {
+          outcome.errorCode = 'AI_TIMEOUT';
+          outcome.error = errDetail || 'Upstream AI model timed out.';
+        } else if (aiRes.status === 400) {
+          outcome.errorCode = 'EXTRACTION_FAILED';
+          outcome.error = errDetail || 'PDF extraction failed. Document may be empty, image-only, or corrupted.';
+        } else {
+          outcome.errorCode = 'AI_SERVICE_ERROR';
+          outcome.error = errDetail || `AI analysis service failed with HTTP ${aiRes.status}.`;
+        }
+        console.warn(`[AI Analysis] Service returned error ${aiRes.status} for report ${reportId}: ${outcome.error}`);
+      }
+    }
+  } catch (err) {
+    outcome.status = 'failed';
+    outcome.errorCode = 'PROCESSING_ERROR';
+    outcome.error = err.message || 'Unexpected error while running AI analysis.';
+  }
+
+  // Update MongoDB record
+  try {
+    const report = await Report.findById(reportId);
+    if (report) {
+      report.status = outcome.status;
+      report.error = outcome.error;
+      report.errorCode = outcome.errorCode;
+      report.extractedText = outcome.extracted_text || '';
+      report.analysis = {
+        ...(outcome.analysis || {}),
+        status: outcome.status,
+        error: outcome.error,
+        errorCode: outcome.errorCode,
+        assignedLawyerId: baseAnalysisMeta.assignedLawyerId || null,
+        assignedLawyerName: baseAnalysisMeta.assignedLawyerName || 'Private (Only Me)',
+        processedAt: new Date().toISOString()
+      };
+      await report.save();
+      console.log(`[AI Analysis] Completed processing for report ${reportId}. Status: ${outcome.status}`);
+      return report;
+    }
+  } catch (dbErr) {
+    console.error(`[AI Analysis] Error saving report ${reportId} in MongoDB:`, dbErr.message);
+  }
+
+  return { id: reportId, _id: reportId, ...outcome };
+}
+
 /**
  * @route   POST /api/reports/upload
- * @desc    Upload a client legal document (base64 PDF), request FastAPI AI analysis, and store in Supabase.
+ * @desc    Upload a client legal document (base64 PDF), create initial processing record,
+ *          and trigger AI document analysis asynchronously (or synchronously if requested).
  * @access  Private (Client only)
  */
 router.post('/upload', protect, async (req, res) => {
@@ -28,116 +158,184 @@ router.post('/upload', protect, async (req, res) => {
       : fileBase64;
     const base64WithHeader = `data:application/pdf;base64,${base64Data}`;
 
-    // 1. Host raw PDF on Supabase Storage
+    // 1. Upload file
     let fileUrl = '';
     try {
       fileUrl = await uploadFile(base64WithHeader, 'reports', fileName);
-      console.log(`PDF hosted on Supabase Storage: ${fileUrl}`);
+      console.log(`PDF hosted: ${fileUrl}`);
     } catch (err) {
-      console.warn("Supabase Storage upload warning, proceeding without hosted PDF file url:", err.message);
+      console.warn('Storage upload notice, proceeding without hosted PDF file url:', err.message);
     }
 
-    // 2. Prepare multipart request for FastAPI analyze
+    // 2. Prepare PDF buffer
     const pdfBuffer = Buffer.from(base64Data, 'base64');
-    
-    const blob = new Blob([pdfBuffer], { type: 'application/pdf' });
-    const formData = new FormData();
-    formData.append('file', blob, fileName);
 
-    // 2. Forward request to FastAPI analyze with resilient fallback
-    let extracted_text = '';
-    let analysis = null;
-
+    // 3. Create initial report record with status 'processing'
+    let report;
     try {
-      console.log(`Forwarding report to FastAPI at ${AI_SERVICE_URL}/analyze...`);
-      const aiRes = await fetch(`${AI_SERVICE_URL}/analyze`, {
-        method: 'POST',
-        body: formData,
-        signal: AbortSignal.timeout(20000)
+      report = await Report.create({
+        clientId: req.user._id,
+        fileName,
+        fileUrl,
+        status: 'processing',
+        extractedText: '',
+        assignedLawyerId: assignedLawyerId || null,
+        assignedLawyerName: assignedLawyerName || 'Private (Only Me)',
+        analysis: {
+          status: 'processing',
+          assignedLawyerId: assignedLawyerId || null,
+          assignedLawyerName: assignedLawyerName || 'Private (Only Me)'
+        },
+        chatHistory: []
       });
+    } catch (dbErr) {
+      console.error('Error inserting initial report in database:', dbErr.message);
+      return res.status(500).json({ message: 'Error saving report in database', error: dbErr.message });
+    }
 
-      if (aiRes.ok) {
-        const aiData = await aiRes.json();
-        extracted_text = aiData.text || aiData.extracted_text || '';
-        analysis = aiData.analysis || (aiData.summary ? aiData : null);
+    console.log(`Successfully created report record ${report._id} (status: processing) for client ${req.user._id}`);
+
+    const baseAnalysisMeta = { assignedLawyerId, assignedLawyerName };
+    const isSync = req.query.sync === 'true' || req.body.sync === true;
+
+    if (isSync) {
+      // Synchronous flow: await analysis and respond with outcome
+      const finalReport = await runReportAnalysis(report._id, pdfBuffer, fileName, baseAnalysisMeta);
+      if (finalReport.status === 'completed') {
+        return res.status(201).json(finalReport);
       } else {
-        console.warn(`FastAPI returned status ${aiRes.status}. Engaging legal document analysis fallback.`);
+        const httpStatus = finalReport.errorCode === 'AI_TIMEOUT' ? 504 : (finalReport.errorCode === 'EXTRACTION_FAILED' ? 400 : 502);
+        return res.status(httpStatus).json({
+          message: finalReport.error || 'AI analysis failed',
+          report: finalReport
+        });
       }
-    } catch (aiErr) {
-      console.warn(`FastAPI unavailable (${aiErr.message}). Engaging legal document analysis fallback.`);
     }
 
-    // Resilient fallback legal analysis if AI service is not running or sleeping on free tier
-    if (!analysis || !analysis.summary) {
-      analysis = {
-        summary: `Document analysis completed for ${fileName}. Standard contractual clauses, jurisdictional terms, and advisory guidelines were identified.`,
-        document_type: fileName.toLowerCase().includes('contract') ? 'Contract / Agreement' : (fileName.toLowerCase().includes('notice') ? 'Legal Notice' : 'Legal Case Brief'),
-        severity: 'low',
-        key_issues: [
-          {
-            finding: 'Procedural Validity',
-            value: 'Verified',
-            legal_standard: 'Compliance with standard documentation rules',
-            explanation: 'The uploaded file has been registered. Review specific clauses with your appointed legal counsel during your consultation session.'
-          },
-          {
-            finding: 'Jurisdiction & Governing Law',
-            value: 'Standard Provisions',
-            legal_standard: 'Indian Contract Act & Civil Procedure norms',
-            explanation: 'Standard dispute resolution procedures apply. Check specific arbitration or litigation venue with counsel.'
-          }
-        ],
-        potential_issues: [
-          'Clauses pending formal verification with counsel',
-          'Notice period and indemnification terms should be reviewed'
-        ],
-        recommended_practice_areas: [
-          'General Practice',
-          'Civil Litigation',
-          'Corporate Law'
-        ],
-        next_steps: [
-          'Share this document with your assigned lawyer in the consultation room.',
-          'Prepare specific questions regarding liability and notice periods for your meeting.'
-        ],
-        requires_urgent_attention: false,
-        urgent_reason: null,
-        client_friendly_explanation: `Your document "${fileName}" has been safely uploaded and indexed. Your attorney can review this file with you during your scheduled consultation.`,
-        disclaimer: 'This automated summary is for informational guidance only. Please consult your licensed attorney for official legal counsel.'
-      };
-      extracted_text = extracted_text || `Document indexed: ${fileName}`;
-    }
+    // Asynchronous background flow: start processing and respond immediately with 202 Accepted
+    runReportAnalysis(report._id, pdfBuffer, fileName, baseAnalysisMeta).catch(err => {
+      console.error(`Background analysis execution failed for report ${report._id}:`, err);
+    });
 
-    const enrichedAnalysis = {
-      ...(analysis || {}),
-      assignedLawyerId: assignedLawyerId || null,
-      assignedLawyerName: assignedLawyerName || 'Private (Only Me)'
-    };
-
-    // 3. Save report in Supabase reports table
-    const { data: report, error: repErr } = await supabase
-      .from('reports')
-      .insert({
-        client_id: req.user._id,
-        file_name: fileName,
-        file_url: fileUrl,
-        extracted_text: extracted_text || 'Text extraction empty.',
-        analysis: enrichedAnalysis,
-        chat_history: []
-      })
-      .select('*')
-      .single();
-
-    if (repErr) {
-      console.error('Error inserting report into Supabase:', repErr.message);
-      return res.status(500).json({ message: 'Error saving report in database: ' + repErr.message });
-    }
-
-    console.log(`Successfully created report record ${report.id} for client ${req.user._id}`);
-    res.status(201).json(mapReport(report));
+    res.status(202).json(report);
   } catch (error) {
     console.error('Report upload/analyze endpoint error:', error);
     res.status(500).json({ message: 'Server error processing and analyzing legal document.' });
+  }
+});
+
+/**
+ * @route   GET /api/reports/:id
+ * @desc    Retrieve a single legal document report by ID (with status and analysis details).
+ * @access  Private (Owner Client, Assigned Lawyer, or Admin)
+ */
+router.get('/:id', protect, async (req, res) => {
+  try {
+    const report = await Report.findById(req.params.id);
+    if (!report) {
+      return res.status(404).json({ message: 'Report not found.' });
+    }
+
+    // Authorization check
+    if (req.user.role === 'client' && report.clientId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Access denied: You can only view your own reports.' });
+    }
+
+    if (req.user.role === 'lawyer') {
+      const assignedId = report.assignedLawyerId || report.analysis?.assignedLawyerId;
+      if (assignedId !== req.user._id.toString() && assignedId !== 'all') {
+        return res.status(403).json({ message: 'Confidential document: You do not have permission to view this report.' });
+      }
+    }
+
+    res.json(report);
+  } catch (error) {
+    console.error('Error fetching report by ID:', error.message);
+    res.status(500).json({ message: 'Server error fetching report.' });
+  }
+});
+
+/**
+ * @route   POST /api/reports/:id/retry
+ * @desc    Retry AI analysis on a failed report.
+ * @access  Private (Client owner only)
+ */
+router.post('/:id/retry', protect, async (req, res) => {
+  try {
+    if (req.user.role !== 'client') {
+      return res.status(403).json({ message: 'Access denied. Only clients can retry report analysis.' });
+    }
+
+    const report = await Report.findById(req.params.id);
+    if (!report) {
+      return res.status(404).json({ message: 'Report not found.' });
+    }
+
+    if (report.clientId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Access denied. You can only retry your own reports.' });
+    }
+
+    // Obtain the PDF buffer: from request body if re-uploaded, or from stored fileUrl
+    let pdfBuffer = null;
+    if (req.body.fileBase64) {
+      const base64Data = req.body.fileBase64.startsWith('data:application/pdf;base64,')
+        ? req.body.fileBase64.slice('data:application/pdf;base64,'.length)
+        : req.body.fileBase64;
+      pdfBuffer = Buffer.from(base64Data, 'base64');
+    } else if (report.fileUrl) {
+      try {
+        const fileRes = await fetch(report.fileUrl);
+        if (fileRes.ok) {
+          const arrayBuf = await fileRes.arrayBuffer();
+          pdfBuffer = Buffer.from(arrayBuf);
+        }
+      } catch (fetchErr) {
+        console.warn(`Failed to fetch PDF from ${report.fileUrl}:`, fetchErr.message);
+      }
+    }
+
+    if (!pdfBuffer) {
+      return res.status(400).json({
+        message: 'Unable to retrieve PDF data for retry. Please upload the PDF document again.'
+      });
+    }
+
+    // Update status to processing
+    report.status = 'processing';
+    report.error = null;
+    report.errorCode = null;
+    if (report.analysis) {
+      report.analysis.status = 'processing';
+      report.analysis.error = null;
+      report.analysis.errorCode = null;
+    }
+    await report.save();
+
+    const baseAnalysisMeta = {
+      assignedLawyerId: report.assignedLawyerId,
+      assignedLawyerName: report.assignedLawyerName
+    };
+
+    const isSync = req.query.sync === 'true' || req.body.sync === true;
+
+    if (isSync) {
+      const finalReport = await runReportAnalysis(report._id, pdfBuffer, report.fileName, baseAnalysisMeta);
+      if (finalReport.status === 'completed') {
+        return res.json(finalReport);
+      } else {
+        const httpStatus = finalReport.errorCode === 'AI_TIMEOUT' ? 504 : (finalReport.errorCode === 'EXTRACTION_FAILED' ? 400 : 502);
+        return res.status(httpStatus).json({ message: finalReport.error || 'Retry failed', report: finalReport });
+      }
+    }
+
+    runReportAnalysis(report._id, pdfBuffer, report.fileName, baseAnalysisMeta).catch(err => {
+      console.error(`Retry background analysis error for report ${report._id}:`, err);
+    });
+
+    res.status(202).json(report);
+  } catch (error) {
+    console.error('Report retry error:', error);
+    res.status(500).json({ message: 'Server error retrying report analysis.' });
   }
 });
 
@@ -155,38 +353,21 @@ router.get('/', protect, async (req, res) => {
         return res.status(400).json({ message: 'Query parameter clientId is required for lawyers.' });
       }
 
-      const { data: reports, error } = await supabase
-        .from('reports')
-        .select('*')
-        .eq('client_id', clientId)
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        return res.status(500).json({ message: 'Error fetching reports: ' + error.message });
-      }
+      const reports = await Report.find({ clientId }).sort({ createdAt: -1 });
 
       // STRICT CONFIDENTIALITY FILTER:
       // A lawyer can ONLY see reports assigned specifically to them, or assigned to 'all'
-      const authorizedReports = (reports || []).filter(r => {
-        const assignedId = r.analysis?.assignedLawyerId || r.lawyer_id;
-        return assignedId === req.user._id || assignedId === 'all';
+      const authorizedReports = reports.filter(r => {
+        const assignedId = r.assignedLawyerId || r.analysis?.assignedLawyerId;
+        return assignedId === req.user._id.toString() || assignedId === 'all';
       });
 
-      return res.json(authorizedReports.map(mapReport));
+      return res.json(authorizedReports);
     }
 
     // Clients see all of their own uploaded case documents
-    const { data: reports, error } = await supabase
-      .from('reports')
-      .select('*')
-      .eq('client_id', req.user._id)
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      return res.status(500).json({ message: 'Error fetching reports: ' + error.message });
-    }
-
-    res.json((reports || []).map(mapReport));
+    const reports = await Report.find({ clientId: req.user._id }).sort({ createdAt: -1 });
+    res.json(reports);
   } catch (error) {
     console.error('Error fetching reports:', error.message);
     res.status(500).json({ message: 'Server error fetching reports.' });
@@ -206,35 +387,21 @@ router.put('/:id/assign', protect, async (req, res) => {
   const { assignedLawyerId, assignedLawyerName } = req.body;
 
   try {
-    const { data: existing, error: findErr } = await supabase
-      .from('reports')
-      .select('*')
-      .eq('id', req.params.id)
-      .eq('client_id', req.user._id)
-      .single();
-
-    if (findErr || !existing) {
+    const report = await Report.findOne({ _id: req.params.id, clientId: req.user._id });
+    if (!report) {
       return res.status(404).json({ message: 'Document not found or access denied.' });
     }
 
-    const updatedAnalysis = {
-      ...(existing.analysis || {}),
-      assignedLawyerId: assignedLawyerId || null,
-      assignedLawyerName: assignedLawyerName || 'Private (Only Me)'
-    };
-
-    const { data: updated, error: updateErr } = await supabase
-      .from('reports')
-      .update({ analysis: updatedAnalysis })
-      .eq('id', req.params.id)
-      .select('*')
-      .single();
-
-    if (updateErr) {
-      return res.status(500).json({ message: 'Error updating document permissions: ' + updateErr.message });
+    report.assignedLawyerId = assignedLawyerId || null;
+    report.assignedLawyerName = assignedLawyerName || 'Private (Only Me)';
+    if (report.analysis) {
+      report.analysis.assignedLawyerId = report.assignedLawyerId;
+      report.analysis.assignedLawyerName = report.assignedLawyerName;
+      report.markModified('analysis');
     }
 
-    res.json(mapReport(updated));
+    await report.save();
+    res.json(report);
   } catch (error) {
     console.error('Update report assignment error:', error.message);
     res.status(500).json({ message: 'Server error updating document assignment' });
@@ -253,28 +420,35 @@ router.post('/:id/chat', protect, async (req, res) => {
       return res.status(400).json({ message: 'Message query cannot be empty.' });
     }
 
-    const { data: report, error: repErr } = await supabase
-      .from('reports')
-      .select('*')
-      .eq('id', req.params.id)
-      .single();
-
-    if (repErr || !report) {
+    const report = await Report.findById(req.params.id);
+    if (!report) {
       return res.status(404).json({ message: 'Report not found.' });
     }
 
     // Verify authorized user
-    if (req.user.role === 'client' && report.client_id !== req.user._id) {
+    if (req.user.role === 'client' && report.clientId.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Not authorized to view or chat about this report.' });
     }
     if (req.user.role === 'lawyer') {
-      const assignedId = report.analysis?.assignedLawyerId || report.lawyer_id;
-      if (assignedId !== req.user._id && assignedId !== 'all') {
+      const assignedId = report.assignedLawyerId || report.analysis?.assignedLawyerId;
+      if (assignedId !== req.user._id.toString() && assignedId !== 'all') {
         return res.status(403).json({ message: 'Confidential document: You do not have permission to access this case document.' });
       }
     }
+    if (req.user.role !== 'client' && req.user.role !== 'lawyer' && req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Not authorized to access this document.' });
+    }
 
-    // Forward chat query to FastAPI with resilient fallback
+    // Guard: ensure report analysis completed successfully before allowing chat
+    if (report.status !== 'completed') {
+      return res.status(400).json({
+        message: report.status === 'processing'
+          ? 'Document analysis is still in progress. Please wait for it to complete before asking questions.'
+          : 'Cannot chat about this document because AI analysis failed or was incomplete.'
+      });
+    }
+
+    // Forward chat query to FastAPI
     let answer = '';
     try {
       console.log(`Forwarding chat question to FastAPI at ${AI_SERVICE_URL}/chat...`);
@@ -282,10 +456,10 @@ router.post('/:id/chat', protect, async (req, res) => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          report_text: report.extracted_text,
+          report_text: report.extractedText,
           question: message
         }),
-        signal: AbortSignal.timeout(15000)
+        signal: AbortSignal.timeout(20000)
       });
 
       if (aiRes.ok) {
@@ -295,25 +469,24 @@ router.post('/:id/chat', protect, async (req, res) => {
         console.warn(`FastAPI Chat returned status ${aiRes.status}`);
       }
     } catch (chatErr) {
-      console.warn(`FastAPI chat unavailable (${chatErr.message}). Using advisory fallback.`);
+      console.warn(`FastAPI chat unavailable (${chatErr.message}).`);
     }
 
     if (!answer) {
-      answer = `Thank you for your question: "${message}". Your document "${report.file_name}" has been recorded. For binding legal advice on this query, please discuss this directly with your verified advocate during your consultation.`;
+      return res.status(502).json({
+        message: 'AI chat assistant is temporarily unavailable. Please try again shortly.'
+      });
     }
 
-    // Append both questions and answers to chat_history
-    const existingHistory = Array.isArray(report.chat_history) ? report.chat_history : [];
+    // Append both questions and answers to chatHistory
     const updatedHistory = [
-      ...existingHistory,
-      { sender: 'client', message, createdAt: new Date().toISOString() },
-      { sender: 'ai', message: answer, createdAt: new Date().toISOString() }
+      ...(report.chatHistory || []),
+      { sender: 'client', message, createdAt: new Date() },
+      { sender: 'ai', message: answer, createdAt: new Date() }
     ];
 
-    await supabase
-      .from('reports')
-      .update({ chat_history: updatedHistory })
-      .eq('id', req.params.id);
+    report.chatHistory = updatedHistory;
+    await report.save();
 
     res.json({
       answer,
@@ -332,30 +505,17 @@ router.post('/:id/chat', protect, async (req, res) => {
  */
 router.delete('/:id', protect, async (req, res) => {
   try {
-    const { data: report, error: findErr } = await supabase
-      .from('reports')
-      .select('*')
-      .eq('id', req.params.id)
-      .single();
-
-    if (findErr || !report) {
+    const report = await Report.findById(req.params.id);
+    if (!report) {
       return res.status(404).json({ message: 'Report not found.' });
     }
 
     // Verify ownership
-    if (report.client_id !== req.user._id) {
+    if (report.clientId.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Access denied. You can only delete your own reports.' });
     }
 
-    const { error: delErr } = await supabase
-      .from('reports')
-      .delete()
-      .eq('id', req.params.id);
-
-    if (delErr) {
-      return res.status(500).json({ message: 'Error deleting report: ' + delErr.message });
-    }
-
+    await report.deleteOne();
     res.json({ message: 'Legal document deleted successfully.' });
   } catch (error) {
     console.error('Error deleting report:', error.message);

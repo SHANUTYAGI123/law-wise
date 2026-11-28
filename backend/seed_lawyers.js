@@ -1,5 +1,8 @@
 require('dotenv').config();
-const { supabase } = require('./lib/supabase');
+const mongoose = require('mongoose');
+const bcrypt = require('bcryptjs');
+const User = require('./models/User');
+const Slot = require('./models/Slot');
 
 const REAL_LAWYERS = [
   {
@@ -99,85 +102,70 @@ function getNextDays(daysCount = 7) {
 }
 
 async function seed() {
-  console.log('🏛️ Seeding Real Advocates & Live Slots into Supabase...');
+  const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/lawwise';
+  console.log(`Connecting to MongoDB at ${uri}...`);
+  await mongoose.connect(uri);
+
+  console.log('🏛️ Seeding Real Advocates & Live Slots into MongoDB...');
+  const salt = await bcrypt.genSalt(10);
+  const defaultHashedPassword = await bcrypt.hash('LawyerPassword2026!', salt);
 
   for (const lawyer of REAL_LAWYERS) {
-    let userId = null;
+    let user = await User.findOne({ email: lawyer.email });
 
-    // 1. Check if user already exists in auth
-    const { data: userList } = await supabase.auth.admin.listUsers();
-    const existing = userList?.users?.find(u => u.email === lawyer.email);
-
-    if (existing) {
-      userId = existing.id;
-      console.log(`Found existing auth user for ${lawyer.name}: ${userId}`);
+    if (user) {
+      console.log(`Found existing user for ${lawyer.name}: ${user._id}`);
+      user.name = lawyer.name;
+      user.practiceArea = lawyer.practiceArea;
+      user.barNumber = lawyer.barNumber;
+      user.experience = lawyer.experience;
+      user.consultationFee = lawyer.consultationFee;
+      user.rating = lawyer.rating;
+      user.languages = lawyer.languages;
+      user.profilePic = lawyer.profilePic;
+      user.bio = lawyer.bio;
+      user.isApproved = true;
+      await user.save();
     } else {
-      const { data: newUser, error: createErr } = await supabase.auth.admin.createUser({
+      user = await User.create({
         email: lawyer.email,
-        password: 'LawyerPassword2026!',
-        email_confirm: true,
-        user_metadata: {
-          name: lawyer.name,
-          role: 'lawyer',
-          practiceArea: lawyer.practiceArea,
-          barNumber: lawyer.barNumber,
-          experience: lawyer.experience,
-          consultationFee: lawyer.consultationFee,
-          isApproved: true
-        }
-      });
-
-      if (createErr) {
-        console.error(`Error creating user ${lawyer.email}:`, createErr.message);
-        continue;
-      }
-      userId = newUser.user.id;
-      console.log(`Created auth user for ${lawyer.name}: ${userId}`);
-    }
-
-    // 2. Upsert Profile
-    const { error: profileErr } = await supabase
-      .from('profiles')
-      .upsert({
-        id: userId,
+        password: defaultHashedPassword,
         name: lawyer.name,
         role: 'lawyer',
-        profile_pic: lawyer.profilePic,
-        languages: lawyer.languages,
-        practice_area: lawyer.practiceArea,
-        bar_number: lawyer.barNumber,
+        practiceArea: lawyer.practiceArea,
+        barNumber: lawyer.barNumber,
         experience: lawyer.experience,
-        consultation_fee: lawyer.consultationFee,
-        is_approved: true,
+        consultationFee: lawyer.consultationFee,
         rating: lawyer.rating,
-        earnings: 0
+        languages: lawyer.languages,
+        profilePic: lawyer.profilePic,
+        bio: lawyer.bio,
+        isApproved: true
       });
-
-    if (profileErr) {
-      console.error(`Error updating profile for ${lawyer.name}:`, profileErr.message);
-      continue;
+      console.log(`Created user for ${lawyer.name}: ${user._id}`);
     }
 
-    console.log(`✅ Profile verified & approved for ${lawyer.name}`);
-
-    // 3. Create real slots for the next 7 days
+    // Create real slots for the next 7 days
     const slotTimes = generateSlotTimes();
     const dates = getNextDays(7);
     let slotsAdded = 0;
 
     for (const date of dates) {
       for (const t of slotTimes) {
-        const { error: slotErr } = await supabase
-          .from('slots')
-          .insert({
-            lawyer_id: userId,
+        const existingSlot = await Slot.findOne({
+          lawyerId: user._id,
+          date,
+          startTime: t.start
+        });
+
+        if (!existingSlot) {
+          await Slot.create({
+            lawyerId: user._id,
             date,
-            start_time: t.start,
-            end_time: t.end,
+            startTime: t.start,
+            endTime: t.end,
             status: 'available'
           });
-
-        if (!slotErr) {
           slotsAdded++;
         }
       }
@@ -186,7 +174,44 @@ async function seed() {
     console.log(`📅 Added ${slotsAdded} available slots for ${lawyer.name}`);
   }
 
-  console.log('\n🎉 Real Lawyer Seeding Complete!');
+  // Seed Demo Client
+  let demoClient = await User.findOne({ email: 'client@lawwise.io' });
+  if (!demoClient) {
+    const clientPass = await bcrypt.hash('ClientPassword2026!', salt);
+    demoClient = await User.create({
+      email: 'client@lawwise.io',
+      password: clientPass,
+      name: 'Demo Client',
+      role: 'client',
+      isApproved: true
+    });
+    console.log(`👤 Created Demo Client: client@lawwise.io`);
+  } else {
+    demoClient.isApproved = true;
+    await demoClient.save();
+    console.log(`👤 Updated Demo Client: client@lawwise.io`);
+  }
+
+  // Seed Demo Admin
+  let demoAdmin = await User.findOne({ email: 'admin@lawwise.io' });
+  if (!demoAdmin) {
+    const adminPass = await bcrypt.hash('AdminPassword2026!', salt);
+    demoAdmin = await User.create({
+      email: 'admin@lawwise.io',
+      password: adminPass,
+      name: 'LawWise Administrator',
+      role: 'admin',
+      isApproved: true
+    });
+    console.log(`🛡️ Created Demo Administrator: admin@lawwise.io`);
+  } else {
+    demoAdmin.isApproved = true;
+    await demoAdmin.save();
+    console.log(`🛡️ Updated Demo Administrator: admin@lawwise.io`);
+  }
+
+  console.log('\n🎉 Real Lawyer, Client & Admin Seeding Complete!');
+  await mongoose.connection.close();
 }
 
 seed().then(() => process.exit(0)).catch(err => {

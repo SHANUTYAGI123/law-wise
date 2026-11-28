@@ -367,5 +367,6 @@ function generateInvoicePDF(appointment, lawyer, client) {
 
 module.exports = {
   generateLegalOpinionPDF,
-  generateInvoicePDF
+  generateInvoicePDF,
+  generateAppointmentReceipt: generateInvoicePDF
 };

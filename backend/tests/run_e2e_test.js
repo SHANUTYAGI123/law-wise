@@ -1,5 +1,5 @@
 require('dotenv').config();
-const { supabase } = require('../lib/supabase');
+const Message = require('../models/Message');
 
 const API_PORT = process.env.PORT || 5050;
 const BASE_URL = `http://127.0.0.1:${API_PORT}/api`;
@@ -228,10 +228,10 @@ async function runTests() {
     console.log('\n--- Test 8: Chat Log Setup ---');
     try {
       if (appointmentId && clientId && lawyerId) {
-        await supabase.from('messages').insert([
-          { appointment_id: appointmentId, sender_id: clientId, content: 'Hello Adv. Sarah, we need review on this SaaS agreement.' },
-          { appointment_id: appointmentId, sender_id: lawyerId, content: 'Hello Jane, I reviewed the indemnity clause. Let us structure a liability cap.' },
-          { appointment_id: appointmentId, sender_id: clientId, content: 'Sounds great, please advise on the timeline.' }
+        await Message.insertMany([
+          { appointmentId, senderId: clientId, content: 'Hello Adv. Sarah, we need review on this SaaS agreement.' },
+          { appointmentId, senderId: lawyerId, content: 'Hello Jane, I reviewed the indemnity clause. Let us structure a liability cap.' },
+          { appointmentId, senderId: clientId, content: 'Sounds great, please advise on the timeline.' }
         ]);
       }
       testReport.chatMessaging = true;

@@ -1,33 +1,29 @@
+const fs = require('fs');
+const path = require('path');
 const crypto = require('crypto');
-const { supabase } = require('../lib/supabase');
+const cloudinary = require('cloudinary').v2;
 
-const BUCKET_NAME = 'lawwise';
-let bucketInitialized = false;
+const hasCloudinary = Boolean(
+  process.env.CLOUDINARY_CLOUD_NAME &&
+  process.env.CLOUDINARY_API_KEY &&
+  process.env.CLOUDINARY_API_SECRET
+);
 
-/**
- * Ensures the public storage bucket exists in Supabase
- */
-async function ensureBucket() {
-  if (bucketInitialized) return;
-  try {
-    const { data: buckets } = await supabase.storage.listBuckets();
-    const exists = buckets && buckets.some(b => b.name === BUCKET_NAME);
-    if (!exists) {
-      await supabase.storage.createBucket(BUCKET_NAME, {
-        public: true,
-        fileSizeLimit: 20 * 1024 * 1024 // 20 MB
-      });
-      console.log(`📦 Created Supabase storage bucket '${BUCKET_NAME}'`);
-    }
-    bucketInitialized = true;
-  } catch (err) {
-    // If not permitted via anon key or already exists, continue silently
-    bucketInitialized = true;
-  }
+if (hasCloudinary) {
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET
+  });
+}
+
+const UPLOADS_DIR = path.join(__dirname, '..', 'uploads');
+if (!fs.existsSync(UPLOADS_DIR)) {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
 /**
- * Upload a Base64 string (image or PDF document) to Supabase Storage
+ * Upload a Base64 string (image or PDF document) to Cloudinary or Local Storage
  * @param {string} base64Str - The data URI or raw base64 string
  * @param {string} folder - Subfolder name (e.g., 'profiles', 'chat', 'reports')
  * @param {string} originalName - Optional original file name
@@ -43,8 +39,6 @@ async function uploadFile(base64Str, folder = 'general', originalName = '') {
     return base64Str;
   }
 
-  await ensureBucket();
-
   // Parse mime type and extension from data URI
   let mimeType = 'application/octet-stream';
   let ext = 'bin';
@@ -59,47 +53,40 @@ async function uploadFile(base64Str, folder = 'general', originalName = '') {
     else if (mimeType.includes('jpeg') || mimeType.includes('jpg')) ext = 'jpg';
     else if (mimeType.includes('png')) ext = 'png';
     else if (mimeType.includes('webp')) ext = 'webp';
-    else if (mimeType.includes('svg')) ext = 'svg';
-  } else if (originalName && originalName.includes('.')) {
-    ext = originalName.split('.').pop().toLowerCase();
-    if (ext === 'pdf') mimeType = 'application/pdf';
-    else if (['jpg', 'jpeg'].includes(ext)) mimeType = 'image/jpeg';
-    else if (ext === 'png') mimeType = 'image/png';
   }
 
-  const fileBuffer = Buffer.from(rawBase64, 'base64');
-  const uniqueId = crypto.randomBytes(8).toString('hex');
-  const safeName = originalName 
-    ? originalName.replace(/[^a-zA-Z0-9.-]/g, '_')
-    : `${uniqueId}.${ext}`;
-  const filePath = `${folder}/${Date.now()}_${safeName}`;
-
-  try {
-    const { error: uploadError } = await supabase.storage
-      .from(BUCKET_NAME)
-      .upload(filePath, fileBuffer, {
-        contentType: mimeType,
-        upsert: true
+  // 1. If Cloudinary is configured, use Cloudinary
+  if (hasCloudinary) {
+    try {
+      const uploadResponse = await cloudinary.uploader.upload(base64Str, {
+        folder: `lawwise/${folder}`,
+        resource_type: ext === 'pdf' ? 'raw' : 'auto'
       });
-
-    if (uploadError) {
-      console.warn(`Supabase Storage upload warning: ${uploadError.message}. Using fallback storage.`);
-      // If storage upload fails before keys are activated, return data URI fallback so app doesn't break
-      return base64Str.length < 500000 ? base64Str : '';
+      return uploadResponse.secure_url;
+    } catch (err) {
+      console.warn('Cloudinary upload error, falling back to local storage:', err.message);
     }
-
-    const { data: publicUrlData } = supabase.storage
-      .from(BUCKET_NAME)
-      .getPublicUrl(filePath);
-
-    return publicUrlData?.publicUrl || '';
-  } catch (error) {
-    console.error('Storage upload error:', error.message);
-    return base64Str.length < 500000 ? base64Str : '';
   }
+
+  // 2. Local disk fallback
+  const targetFolder = path.join(UPLOADS_DIR, folder);
+  if (!fs.existsSync(targetFolder)) {
+    fs.mkdirSync(targetFolder, { recursive: true });
+  }
+
+  const sanitizedBase = (originalName || 'file')
+    .replace(/\.[^/.]+$/, '')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 30);
+  const randomSuffix = crypto.randomBytes(6).toString('hex');
+  const filename = `${sanitizedBase}_${Date.now()}_${randomSuffix}.${ext}`;
+  const filePath = path.join(targetFolder, filename);
+
+  const buffer = Buffer.from(rawBase64, 'base64');
+  await fs.promises.writeFile(filePath, buffer);
+
+  // Return public path served by express.static
+  return `/uploads/${folder}/${filename}`;
 }
 
-module.exports = {
-  uploadFile,
-  BUCKET_NAME
-};
+module.exports = { uploadFile };

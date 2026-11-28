@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { supabase, mapSlot } = require('../lib/supabase');
+const Slot = require('../models/Slot');
 const { protect } = require('../middleware/auth');
 const { authorize } = require('../middleware/role');
 
@@ -21,38 +21,27 @@ router.post('/', protect, authorize('lawyer'), async (req, res) => {
   }
 
   try {
-    // Build valid slot payloads, collecting validation errors immediately
-    const slotsToInsert = [];
+    const createdSlots = [];
     const errors = [];
 
     for (const slotData of slots) {
       const { date, startTime, endTime } = slotData;
       if (!date || !startTime || !endTime) {
         errors.push({ slot: slotData, error: 'Missing date, startTime, or endTime.' });
-      } else {
-        slotsToInsert.push({
-          lawyer_id: req.user._id,
+        continue;
+      }
+
+      try {
+        const slot = await Slot.create({
+          lawyerId: req.user._id,
           date,
-          start_time: startTime,
-          end_time: endTime,
+          startTime,
+          endTime,
           status: 'available'
         });
-      }
-    }
-
-    let createdSlots = [];
-    if (slotsToInsert.length > 0) {
-      // Single batch insert — one DB round-trip instead of N
-      const { data, error } = await supabase
-        .from('slots')
-        .insert(slotsToInsert)
-        .select('*');
-
-      if (error) {
-        // If batch fails, report all as errors (duplicate key etc.)
-        slotsToInsert.forEach(s => errors.push({ slot: s, error: error.message }));
-      } else {
-        createdSlots = (data || []).map(mapSlot);
+        createdSlots.push(slot);
+      } catch (err) {
+        errors.push({ slot: slotData, error: err.message });
       }
     }
 
@@ -71,24 +60,13 @@ const getSlotsHandler = async (req, res) => {
   const { all } = req.query;
 
   try {
-    let query = supabase
-      .from('slots')
-      .select('*')
-      .eq('lawyer_id', req.params.lawyerId);
-
+    const query = { lawyerId: req.params.lawyerId };
     if (all !== 'true') {
-      query = query.eq('status', 'available');
+      query.status = 'available';
     }
 
-    const { data: slots, error } = await query
-      .order('date', { ascending: true })
-      .order('start_time', { ascending: true });
-
-    if (error) {
-      return res.status(500).json({ message: 'Error fetching slots: ' + error.message });
-    }
-
-    res.json((slots || []).map(mapSlot));
+    const slots = await Slot.find(query).sort({ date: 1, startTime: 1 });
+    res.json(slots);
   } catch (error) {
     console.error('Fetch slots error:', error.message);
     res.status(500).json({ message: 'Server error fetching slots' });
@@ -101,41 +79,26 @@ const getSlotsHandler = async (req, res) => {
  * @access  Public
  */
 router.get('/lawyer/:lawyerId', getSlotsHandler);
+router.get('/:lawyerId', getSlotsHandler);
 
 /**
  * @route   DELETE /api/slots/:id
- * @desc    Delete a slot (Lawyer only - if not booked)
+ * @desc    Delete an unbooked slot (Lawyer only)
  * @access  Private (Lawyer only)
  */
 router.delete('/:id', protect, authorize('lawyer'), async (req, res) => {
   try {
-    const { data: slot, error: findErr } = await supabase
-      .from('slots')
-      .select('*')
-      .eq('id', req.params.id)
-      .single();
+    const slot = await Slot.findOne({
+      _id: req.params.id,
+      lawyerId: req.user._id,
+      status: 'available'
+    });
 
-    if (findErr || !slot) {
-      return res.status(404).json({ message: 'Slot not found' });
+    if (!slot) {
+      return res.status(404).json({ message: 'Available slot not found or not owned by you' });
     }
 
-    if (slot.lawyer_id !== req.user._id) {
-      return res.status(403).json({ message: 'You are not authorized to delete this slot.' });
-    }
-
-    if (slot.status === 'booked') {
-      return res.status(400).json({ message: 'Cannot delete a booked slot.' });
-    }
-
-    const { error: delErr } = await supabase
-      .from('slots')
-      .delete()
-      .eq('id', req.params.id);
-
-    if (delErr) {
-      return res.status(500).json({ message: 'Error deleting slot: ' + delErr.message });
-    }
-
+    await slot.deleteOne();
     res.json({ message: 'Slot deleted successfully' });
   } catch (error) {
     console.error('Delete slot error:', error.message);
