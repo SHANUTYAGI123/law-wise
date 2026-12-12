@@ -385,6 +385,26 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
     }
   };
 
+  // Delete Cancelled/Rejected Appointment
+  const handleDeleteAppointment = async (apptId) => {
+    if (!window.confirm('Permanently delete this cancelled consultation from your queue?')) return;
+    try {
+      const res = await fetch(`${API_URL}/appointments/${apptId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (res.ok) {
+        fetchAppointments(true);
+      } else {
+        const data = await res.json();
+        alert(data.message || 'Could not delete consultation.');
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Error deleting consultation.');
+    }
+  };
+
   // Update Booking Status (Accept/Reject)
   const handleUpdateStatus = async (apptId, newStatus) => {
     const confirmMsg = newStatus === 'rejected' ? 'Are you sure you want to REJECT this appointment? This triggers a refund if they paid.' : 'Accept this consultation appointment?';
@@ -1299,9 +1319,19 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
                     )}
 
                     {(appt.status === 'cancelled' || appt.status === 'rejected') && (
-                      <span className="badge badge-danger" style={{ padding: '6px 12px' }}>
-                        {appt.status === 'rejected' ? 'Appointment Rejected' : 'Appointment Cancelled'}
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                        <span className="badge badge-danger" style={{ padding: '6px 12px' }}>
+                          {appt.status === 'rejected' ? 'Appointment Rejected' : 'Appointment Cancelled'}
+                        </span>
+                        <button
+                          onClick={() => handleDeleteAppointment(appt._id)}
+                          className="btn btn-secondary"
+                          style={{ padding: '6px 12px', fontSize: '0.8rem', color: '#ef4444', borderColor: 'rgba(239,68,68,0.25)', display: 'flex', alignItems: 'center', gap: '5px' }}
+                        >
+                          <Trash2 size={14} />
+                          <span>Delete</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>

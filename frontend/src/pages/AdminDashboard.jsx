@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../App';
-import { UserCheck, Users, ShieldAlert, Award, FileText, BadgeCent, Scale, RefreshCw, BarChart2 } from 'lucide-react';
+import { UserCheck, Users, ShieldAlert, Award, FileText, BadgeCent, Scale, RefreshCw, BarChart2, Trash2 } from 'lucide-react';
 import { updateHashRoute } from '../utils/urlState';
 
 export default function AdminDashboard({ API_URL, subRoute = '', params = {} }) {
@@ -172,6 +172,26 @@ export default function AdminDashboard({ API_URL, subRoute = '', params = {} }) 
       alert('Error connecting to refund endpoint.');
     } finally {
       setRefundLoading(false);
+    }
+  };
+
+  // Delete Cancelled/Rejected Booking
+  const handleDeleteBooking = async (apptId) => {
+    if (!window.confirm('Permanently delete this cancelled consultation record?')) return;
+    try {
+      const res = await fetch(`${API_URL}/appointments/${apptId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (res.ok) {
+        fetchBookings(true);
+      } else {
+        const data = await res.json();
+        alert(data.message || 'Could not delete booking.');
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Error connecting to delete endpoint.');
     }
   };
 
@@ -455,20 +475,33 @@ export default function AdminDashboard({ API_URL, subRoute = '', params = {} }) 
                         </span>
                       </td>
                       <td style={{ padding: '14px 20px', textAlign: 'right' }}>
-                        {/* Process refund if cancelled/rejected and still marked paid */}
-                        {(b.status === 'cancelled' || b.status === 'rejected') && b.paymentStatus === 'paid' && (
-                          <button
-                            onClick={() => handleProcessRefund(b._id)}
-                            className="btn btn-danger"
-                            style={{ padding: '6px 12px', fontSize: '0.75rem' }}
-                            disabled={refundLoading}
-                          >
-                            Process Refund
-                          </button>
-                        )}
-                        {b.paymentStatus === 'refunded' && (
-                          <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Refunded ✓</span>
-                        )}
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'flex-end' }}>
+                          {/* Process refund if cancelled/rejected and still marked paid */}
+                          {(b.status === 'cancelled' || b.status === 'rejected') && b.paymentStatus === 'paid' && (
+                            <button
+                              onClick={() => handleProcessRefund(b._id)}
+                              className="btn btn-danger"
+                              style={{ padding: '6px 12px', fontSize: '0.75rem' }}
+                              disabled={refundLoading}
+                            >
+                              Process Refund
+                            </button>
+                          )}
+                          {b.paymentStatus === 'refunded' && (
+                            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Refunded ✓</span>
+                          )}
+                          {(b.status === 'cancelled' || b.status === 'rejected') && (
+                            <button
+                              onClick={() => handleDeleteBooking(b._id)}
+                              className="btn btn-secondary"
+                              style={{ padding: '6px 10px', fontSize: '0.75rem', color: '#ef4444', borderColor: 'rgba(239,68,68,0.25)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                              title="Delete cancelled consultation"
+                            >
+                              <Trash2 size={13} />
+                              <span>Delete</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}

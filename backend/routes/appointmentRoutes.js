@@ -532,4 +532,38 @@ router.post('/:id/ai-summary', protect, async (req, res) => {
   }
 });
 
+/**
+ * @route   DELETE /api/appointments/:id
+ * @desc    Delete a cancelled or rejected consultation record
+ * @access  Private (Client, Lawyer, or Admin)
+ */
+router.delete('/:id', protect, async (req, res) => {
+  try {
+    const appointment = await Appointment.findById(req.params.id);
+    if (!appointment) {
+      return res.status(404).json({ message: 'Appointment not found' });
+    }
+
+    const clientIdStr = appointment.clientId?.toString();
+    const lawyerIdStr = appointment.lawyerId?.toString();
+    const userIdStr = req.user._id.toString();
+
+    if (clientIdStr !== userIdStr && lawyerIdStr !== userIdStr && req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Not authorized to delete this consultation.' });
+    }
+
+    if (!['cancelled', 'rejected'].includes(appointment.status)) {
+      return res.status(400).json({ message: 'Only cancelled or rejected consultations can be deleted.' });
+    }
+
+    await Message.deleteMany({ appointmentId: appointment._id });
+    await appointment.deleteOne();
+
+    res.json({ message: 'Cancelled consultation deleted successfully.' });
+  } catch (error) {
+    console.error('Delete appointment error:', error.message);
+    res.status(500).json({ message: 'Server error deleting consultation' });
+  }
+});
+
 module.exports = router;

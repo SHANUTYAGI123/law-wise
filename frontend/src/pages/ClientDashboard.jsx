@@ -482,6 +482,26 @@ export default function ClientDashboard({ API_URL, subRoute = '', params = {} })
     }
   };
 
+  // Delete Cancelled/Rejected Appointment
+  const handleDeleteAppointment = async (apptId) => {
+    if (!window.confirm('Permanently delete this cancelled consultation from your history?')) return;
+    try {
+      const res = await fetch(`${API_URL}/appointments/${apptId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (res.ok) {
+        fetchMyConsultations(true);
+      } else {
+        const data = await res.json();
+        alert(data.message || 'Could not delete consultation.');
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Error connecting to server.');
+    }
+  };
+
   // Cancel Appointment
   const handleCancelAppointment = async (apptId) => {
     if (!window.confirm('Are you sure you want to cancel this consultation? If paid, a refund request will be filed.')) return;
@@ -1029,6 +1049,18 @@ export default function ClientDashboard({ API_URL, subRoute = '', params = {} })
                       >
                         <XCircle size={14} />
                         <span>Cancel Appt</span>
+                      </button>
+                    )}
+
+                    {/* Delete Cancelled / Rejected Consultation */}
+                    {['cancelled', 'rejected'].includes(appt.status) && (
+                      <button
+                        onClick={() => handleDeleteAppointment(appt._id)}
+                        className="btn btn-secondary"
+                        style={{ padding: '8px 16px', fontSize: '0.85rem', color: '#ef4444', borderColor: 'rgba(239,68,68,0.25)', display: 'flex', alignItems: 'center', gap: '6px' }}
+                      >
+                        <Trash2 size={14} />
+                        <span>Delete</span>
                       </button>
                     )}
                   </div>
