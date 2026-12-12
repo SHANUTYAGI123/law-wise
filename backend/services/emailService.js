@@ -447,6 +447,68 @@ async function sendLegalOpinionReadyNotification(email, clientName, lawyerName) 
   await sendEmail({ to: email, subject, html, text });
 }
 
+/**
+ * Send new appointment booking notification to Lawyer
+ */
+async function sendNewAppointmentNotification(email, lawyerName, clientName, dateTime, caseDescription) {
+  const subject = `LawWise: New Consultation Request from ${clientName}`;
+  const text = `Hello Adv. ${lawyerName},\n\n${clientName} has booked a consultation slot with you for ${dateTime}.\n\nCase Description: ${caseDescription}\n\nPlease log in to your LawWise dashboard to review and accept the consultation.`;
+  const html = `
+    <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px; background-color: #ffffff; color: #1e293b;">
+      <h2 style="color: #1e3a8a; font-size: 20px; font-weight: 600; margin-top: 0;">New Consultation Booking</h2>
+      <p>Hello <strong>Adv. ${lawyerName}</strong>,</p>
+      <p><strong>${clientName}</strong> has requested a consultation slot with you.</p>
+      <div style="background-color: #f8fafc; padding: 15px; border-radius: 6px; margin: 16px 0; font-size: 14px;">
+        <p style="margin: 4px 0;"><strong>Schedule:</strong> ${dateTime}</p>
+        <p style="margin: 4px 0;"><strong>Case Brief:</strong> ${caseDescription}</p>
+      </div>
+      <p>Please log in to your advocate dashboard to manage this consultation.</p>
+    </div>
+  `;
+  return await sendEmail({ to: email, subject, html, text });
+}
+
+/**
+ * Send appointment status update email to Client
+ */
+async function sendAppointmentStatusUpdate(email, clientName, lawyerName, status, dateTime) {
+  const subject = `LawWise: Consultation ${status.charAt(0).toUpperCase() + status.slice(1)} - Adv. ${lawyerName}`;
+  const text = `Hello ${clientName},\n\nYour consultation with Adv. ${lawyerName} (${dateTime}) has been marked as: ${status}.\n\nPlease log in to your LawWise dashboard for details.`;
+  const html = `
+    <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px; background-color: #ffffff; color: #1e293b;">
+      <h2 style="color: #1e3a8a; font-size: 20px; font-weight: 600; margin-top: 0;">Consultation Status Updated</h2>
+      <p>Hello <strong>${clientName}</strong>,</p>
+      <p>Your consultation with <strong>Adv. ${lawyerName}</strong> (${dateTime}) is now <strong>${status.toUpperCase()}</strong>.</p>
+      <p>Log in to your LawWise dashboard to view details or join the consultation room.</p>
+    </div>
+  `;
+  return await sendEmail({ to: email, subject, html, text });
+}
+
+/**
+ * Send payment confirmation email to Client
+ */
+async function sendPaymentConfirmation(email, clientName, lawyerName, fee, paymentId) {
+  const subject = `LawWise: Payment Confirmed (INR ${fee}) - Adv. ${lawyerName}`;
+  const text = `Hello ${clientName},\n\nYour payment of INR ${fee} for consultation with Adv. ${lawyerName} is confirmed.\nPayment Reference: ${paymentId}\n\nThank you for using LawWise.`;
+  const html = `
+    <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px; background-color: #ffffff; color: #1e293b;">
+      <h2 style="color: #10b981; font-size: 20px; font-weight: 600; margin-top: 0;">Payment Confirmed</h2>
+      <p>Hello <strong>${clientName}</strong>,</p>
+      <p>We have received your payment of <strong>INR ${fee}</strong> for your consultation with <strong>Adv. ${lawyerName}</strong>.</p>
+      <p style="font-size: 14px; color: #475569;"><strong>Payment ID:</strong> ${paymentId}</p>
+    </div>
+  `;
+  return await sendEmail({ to: email, subject, html, text });
+}
+
+/**
+ * Alias for sendLegalOpinionReadyNotification used by appointmentRoutes
+ */
+async function sendLegalOpinionEmail(email, clientName, lawyerName) {
+  return await sendLegalOpinionReadyNotification(email, clientName, lawyerName);
+}
+
 module.exports = {
   sendSignupNotification,
   sendLoginNotification,
@@ -456,6 +518,10 @@ module.exports = {
   sendLawyerBookingAndPaymentNotification,
   sendCancellationNotification,
   sendLegalOpinionReadyNotification,
+  sendLegalOpinionEmail,
+  sendNewAppointmentNotification,
+  sendAppointmentStatusUpdate,
+  sendPaymentConfirmation,
   sendTestEmail,
   sendEmail,
   getActiveProvider: () => activeProvider

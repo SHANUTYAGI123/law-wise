@@ -51,7 +51,8 @@ if is_configured:
 else:
     logger.warning("GEMINI_API_KEY / GROK_API_KEY environment variable is not set. Running in MOCK mode.")
 
-# Configurable timeout settings
+# Configurable model & timeout settings
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GEMINI_TIMEOUT_SECONDS = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "45.0"))
 
 # Pydantic schema validation for chat endpoint with bounds
@@ -65,7 +66,7 @@ async def call_gemini_api(
     json_mode: bool = False
 ) -> str:
     """Makes a direct REST call to the Gemini API using httpx with configurable timeout."""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
     
     payload = {
         "contents": [
@@ -212,7 +213,7 @@ async def analyze_report(file: UploadFile = File(...)):
       - "explanation": A client-friendly explanation of what this issue means and why it needs attention.
     - "potential_issues": A list of strings listing legal risks or concerns flagged by the document analysis.
     - "recommended_practice_areas": A list of relevant practice areas the client should consult. Match these EXACTLY to any of:
-      "General Practice", "Corporate Law", "Criminal Law", "Family Law", "Immigration Law", "Real Estate Law", "Intellectual Property".
+      "General Practice", "Corporate Lawyer", "Criminal Lawyer", "Family Law", "Immigration Law", "Real Estate Law", "Intellectual Property".
     - "next_steps": A list of helpful, practical, and actionable next steps or recommendations.
     - "requires_urgent_attention": A boolean indicating if there is a severe legal risk requiring immediate attention.
     - "urgent_reason": A string detailing the reason for urgency if requires_urgent_attention is true, otherwise null.
@@ -312,6 +313,8 @@ async def chat_about_report(req: ChatRequest):
             system_instruction="You are a professional legal AI assistant helping clients understand their legal documents and case details."
         )
         return {"answer": answer}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception("Failed to process chat query")
         raise HTTPException(status_code=500, detail=f"Failed to query AI assistant: {str(e)}")

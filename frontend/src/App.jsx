@@ -40,7 +40,7 @@ export default function App() {
   const [token, setToken]             = useState(() => localStorage.getItem('token') || null);
   const [loading, setLoading]         = useState(true);
   const [currentHash, setCurrentHash] = useState(() => parseHash(window.location.hash).path);
-  const [viewParams, setViewParams]   = useState({});
+  const [viewParams, setViewParams]   = useState(() => parseHash(window.location.hash).params);
 
   // Prevent duplicate in-flight session-restore requests
   const restoringRef = useRef(false);
@@ -101,14 +101,17 @@ export default function App() {
   }, [token]); // ← intentionally omit `user` here
 
   // ── Route-guard redirects (must be side-effects, NOT inside render) ───────────
+  const isDashboardRoute = currentHash === '#/dashboard' || currentHash.startsWith('#/dashboard/');
   useEffect(() => {
     if (loading) return;
     if (currentHash === '#/login' && user) {
       window.location.hash = '#/dashboard';
-    } else if (currentHash === '#/dashboard' && !user) {
+    } else if (isDashboardRoute && !user) {
       window.location.hash = '#/login';
+    } else if (user?.role === 'admin' && ['#/','#/home','#/for-lawyers','#/lawyers','#/lawyer-home'].includes(currentHash)) {
+      window.location.hash = '#/dashboard';
     }
-  }, [currentHash, user, loading]);
+  }, [currentHash, isDashboardRoute, user, loading]);
 
   // ── Auth Operations (stable via useCallback) ──────────────────────────────────
   const login = useCallback(async (email, password) => {
@@ -194,26 +197,28 @@ export default function App() {
     switch (currentHash) {
       case '#/':
       case '#/home':
-        if (user && user.role === 'lawyer' && viewParams?.view !== 'client-catalog') {
+        if (user?.role === 'admin') {
+          return <AdminDashboard API_URL={API_URL} params={viewParams} />;
+        }
+        if (user?.role === 'lawyer') {
           return <LawyerHome API_URL={API_URL} />;
         }
-        return <Home API_URL={API_URL} />;
+        return <Home API_URL={API_URL} params={viewParams} />;
 
       case '#/for-lawyers':
       case '#/lawyers':
       case '#/lawyer-home':
+        if (user?.role === 'admin') {
+          return <AdminDashboard API_URL={API_URL} params={viewParams} />;
+        }
+        if (user?.role === 'client') {
+          return <Home API_URL={API_URL} params={viewParams} />;
+        }
         return <LawyerHome API_URL={API_URL} isPublicLanding={!user || user.role !== 'lawyer'} />;
 
       case '#/login':
         if (user) return null; // redirect handled in useEffect above
         return <LoginRegister API_URL={API_URL} />;
-
-      case '#/dashboard':
-        if (!user) return null; // redirect handled in useEffect above
-        if (user.role === 'client') return <ClientDashboard API_URL={API_URL} params={viewParams} />;
-        if (user.role === 'lawyer') return <LawyerDashboard API_URL={API_URL} params={viewParams} />;
-        if (user.role === 'admin')  return <AdminDashboard  API_URL={API_URL} params={viewParams} />;
-        return <Home API_URL={API_URL} />;
 
       case '#/privacy-policy':
         return <PrivacyPolicy />;
@@ -231,6 +236,14 @@ export default function App() {
         return <FAQPage />;
 
       default:
+        if (currentHash === '#/dashboard' || currentHash.startsWith('#/dashboard/')) {
+          if (!user) return null; // redirect handled in useEffect above
+          const subRoute = currentHash.split('/')[2] || '';
+          if (user.role === 'client') return <ClientDashboard API_URL={API_URL} params={viewParams} subRoute={subRoute} />;
+          if (user.role === 'lawyer') return <LawyerDashboard API_URL={API_URL} params={viewParams} subRoute={subRoute} />;
+          if (user.role === 'admin')  return <AdminDashboard  API_URL={API_URL} params={viewParams} subRoute={subRoute} />;
+          return <Home API_URL={API_URL} params={viewParams} />;
+        }
         return <NotFound />;
     }
   };

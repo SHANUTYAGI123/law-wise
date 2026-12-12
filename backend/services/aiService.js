@@ -3,12 +3,41 @@ const { OpenAI } = require('openai');
 let openaiClient = null;
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || process.env.GROK_API_KEY;
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 if (GEMINI_API_KEY) {
   openaiClient = new OpenAI({
     apiKey: GEMINI_API_KEY,
     baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai/',
   });
+}
+
+function classifyCaseLocally(caseDescription) {
+  const desc = (caseDescription || '').toLowerCase();
+  let practiceArea = 'General Practice';
+  let reasoning = 'Based on your case details, an initial consultation with a General Practice Advocate is recommended.';
+
+  if (desc.includes('contract') || desc.includes('company') || desc.includes('incorporat') || desc.includes('startup') || desc.includes('merger') || desc.includes('shareholder') || desc.includes('nda') || desc.includes('business') || desc.includes('corporate')) {
+    practiceArea = 'Corporate Lawyer';
+    reasoning = 'Commercial agreements, company formation, and contractual matters require a Corporate Lawyer.';
+  } else if (desc.includes('police') || desc.includes('arrest') || desc.includes('bail') || desc.includes('fir') || desc.includes('crime') || desc.includes('theft') || desc.includes('fraud') || desc.includes('court hearing') || desc.includes('criminal')) {
+    practiceArea = 'Criminal Lawyer';
+    reasoning = 'Criminal allegations, police investigations, or pending bail proceedings require prompt Criminal Defense counsel.';
+  } else if (desc.includes('divorce') || desc.includes('custody') || desc.includes('marriage') || desc.includes('alimony') || desc.includes('maintenance') || desc.includes('domestic') || desc.includes('family')) {
+    practiceArea = 'Family Law';
+    reasoning = 'Matrimonial disputes, child custody, and family settlement issues are handled by Family Law advocates.';
+  } else if (desc.includes('property') || desc.includes('tenant') || desc.includes('landlord') || desc.includes('lease') || desc.includes('rent') || desc.includes('title') || desc.includes('registry') || desc.includes('eviction') || desc.includes('real estate')) {
+    practiceArea = 'Real Estate Law';
+    reasoning = 'Property transactions, title due diligence, and landlord-tenant conflicts require Real Estate Law counsel.';
+  } else if (desc.includes('patent') || desc.includes('trademark') || desc.includes('copyright') || desc.includes('brand') || desc.includes('logo') || desc.includes('intellectual property') || desc.includes('infring')) {
+    practiceArea = 'Intellectual Property';
+    reasoning = 'Brand protection, trademark filing, and copyright disputes require an Intellectual Property attorney.';
+  } else if (desc.includes('visa') || desc.includes('passport') || desc.includes('immigrat') || desc.includes('citizenship') || desc.includes('deport') || desc.includes('work permit')) {
+    practiceArea = 'Immigration Law';
+    reasoning = 'Visa, residency, and cross-border compliance matters are handled by an Immigration Law specialist.';
+  }
+
+  return { practiceArea, specialty: practiceArea, reasoning };
 }
 
 /**
@@ -18,58 +47,25 @@ if (GEMINI_API_KEY) {
 async function getSpecialistRecommendation(caseDescription) {
   const defaultSpecialists = [
     'General Practice',
-    'Corporate & Commercial Law',
-    'Criminal Defense',
-    'Family & Matrimonial Law',
-    'Real Estate & Property Law',
-    'Intellectual Property',
-    'Civil Litigation',
-    'Labor & Employment',
-    'Tax & Financial Law'
+    'Corporate Lawyer',
+    'Criminal Lawyer',
+    'Family Law',
+    'Immigration Law',
+    'Real Estate Law',
+    'Intellectual Property'
   ];
 
   if (!openaiClient) {
-    // Mock Rule-Based Legal Case Classifier
-    const desc = (caseDescription || '').toLowerCase();
-    let specialty = 'General Practice';
-    let reasoning = 'Based on your case details, an initial consultation with a General Practice Advocate is recommended.';
-
-    if (desc.includes('contract') || desc.includes('company') || desc.includes('incorporat') || desc.includes('startup') || desc.includes('merger') || desc.includes('shareholder') || desc.includes('nda')) {
-      specialty = 'Corporate & Commercial Law';
-      reasoning = 'Commercial agreements, company formation, and contractual matters require a Corporate & Commercial Lawyer.';
-    } else if (desc.includes('police') || desc.includes('arrest') || desc.includes('bail') || desc.includes('fir') || desc.includes('crime') || desc.includes('theft') || desc.includes('fraud') || desc.includes('court hearing') || desc.includes('criminal')) {
-      specialty = 'Criminal Defense';
-      reasoning = 'Criminal allegations, police investigations, or pending bail proceedings require prompt Criminal Defense counsel.';
-    } else if (desc.includes('divorce') || desc.includes('custody') || desc.includes('marriage') || desc.includes('alimony') || desc.includes('maintenance') || desc.includes('domestic')) {
-      specialty = 'Family & Matrimonial Law';
-      reasoning = 'Matrimonial disputes, child custody, and family settlement issues are handled by Family Law advocates.';
-    } else if (desc.includes('property') || desc.includes('tenant') || desc.includes('landlord') || desc.includes('lease') || desc.includes('rent') || desc.includes('title') || desc.includes('registry') || desc.includes('eviction')) {
-      specialty = 'Real Estate & Property Law';
-      reasoning = 'Property transactions, title due diligence, and landlord-tenant conflicts require Real Estate counsel.';
-    } else if (desc.includes('patent') || desc.includes('trademark') || desc.includes('copyright') || desc.includes('brand') || desc.includes('logo') || desc.includes('intellectual property') || desc.includes('infring')) {
-      specialty = 'Intellectual Property';
-      reasoning = 'Brand protection, trademark filing, and copyright disputes require an Intellectual Property attorney.';
-    } else if (desc.includes('job') || desc.includes('fired') || desc.includes('termination') || desc.includes('salary') || desc.includes('wages') || desc.includes('workplace') || desc.includes('employment') || desc.includes('hr')) {
-      specialty = 'Labor & Employment';
-      reasoning = 'Wrongful termination, employment contracts, and labor disputes are best reviewed by an Employment Lawyer.';
-    } else if (desc.includes('tax') || desc.includes('gst') || desc.includes('income tax') || desc.includes('audit') || desc.includes('penalty')) {
-      specialty = 'Tax & Financial Law';
-      reasoning = 'Tax notices, compliance, and revenue disputes require a Tax & Financial Law specialist.';
-    } else if (desc.includes('suit') || desc.includes('injunction') || desc.includes('defamation') || desc.includes('damages') || desc.includes('money recovery')) {
-      specialty = 'Civil Litigation';
-      reasoning = 'Monetary recovery, civil injunctions, and breach of agreement disputes necessitate a Civil Litigation lawyer.';
-    }
-
-    return { specialty, reasoning };
+    return classifyCaseLocally(caseDescription);
   }
 
   try {
     const response = await openaiClient.chat.completions.create({
-      model: 'gemini-2.5-flash',
+      model: GEMINI_MODEL,
       messages: [
         {
           role: 'system',
-          content: `You are an expert AI Legal Intake Specialist for LawWise. Analyze the client's legal inquiry and recommend exactly ONE of the following practice areas: ${defaultSpecialists.join(', ')}. Return a JSON object with keys "specialty" and "reasoning". Keep "reasoning" under 30 words.`
+          content: `You are an expert AI Legal Intake Specialist for LawWise. Analyze the client's legal inquiry and recommend exactly ONE of the following practice areas: ${defaultSpecialists.join(', ')}. Return a JSON object with keys "practiceArea" and "reasoning". Keep "reasoning" under 30 words.`
         },
         {
           role: 'user',
@@ -79,13 +75,16 @@ async function getSpecialistRecommendation(caseDescription) {
       response_format: { type: 'json_object' }
     });
 
-    return JSON.parse(response.choices[0].message.content);
+    const parsed = JSON.parse(response.choices[0].message.content);
+    const area = parsed.practiceArea || parsed.specialty || 'General Practice';
+    return {
+      practiceArea: area,
+      specialty: area,
+      reasoning: parsed.reasoning || 'Recommended based on your legal inquiry.'
+    };
   } catch (error) {
     console.error('Error with Gemini API (Case Analysis):', error.message);
-    return {
-      specialty: 'General Practice',
-      reasoning: 'Consulting a General Legal Practice advocate is recommended for your initial case evaluation.'
-    };
+    return classifyCaseLocally(caseDescription);
   }
 }
 
@@ -106,7 +105,7 @@ async function generateConsultationSummary(chatHistory, legalOpinion) {
   try {
     const formattedChat = chatHistory.map(m => `${m.senderId}: ${m.content}`).join('\n');
     const response = await openaiClient.chat.completions.create({
-      model: 'gemini-2.5-flash',
+      model: GEMINI_MODEL,
       messages: [
         {
           role: 'system',
@@ -139,7 +138,7 @@ async function generateFollowUpReminder(chatHistory, legalOpinion) {
   try {
     const formattedChat = chatHistory.map(m => `${m.senderId}: ${m.content}`).join('\n');
     const response = await openaiClient.chat.completions.create({
-      model: 'gemini-2.5-flash',
+      model: GEMINI_MODEL,
       messages: [
         {
           role: 'system',

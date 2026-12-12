@@ -31,29 +31,36 @@ export default function Navbar({ currentHash }) {
 
   return (
     <nav className="navbar animate-fade-in">
-      <a href="#/home" className="nav-logo">
+      <a href={user?.role === 'admin' ? '#/dashboard' : '#/home'} className="nav-logo">
         <Scale size={22} style={{ color: 'var(--primary)' }} />
         <span>LawWise</span>
       </a>
 
       <div className="nav-links">
-        {/* Navigation items adapted by persona */}
-        {user?.role === 'lawyer' ? (
+        {/* Navigation items strictly separated by persona */}
+        {user?.role === 'admin' ? (
+          <a href="#/dashboard" className={`nav-link ${cleanHash === '#/dashboard' || cleanHash.startsWith('#/dashboard/') || cleanHash === '#/' || cleanHash === '#/home' ? 'active' : ''}`}>
+            <LayoutDashboard size={16} />
+            <span>Admin Portal</span>
+          </a>
+        ) : user?.role === 'lawyer' ? (
           <>
-            <a href="#/home" className={`nav-link ${(cleanHash === '#/' || cleanHash === '#/home') && !currentHash.includes('view=client-catalog') ? 'active' : ''}`}>
+            <a href="#/home" className={`nav-link ${(cleanHash === '#/' || cleanHash === '#/home') ? 'active' : ''}`}>
               Practice Home
             </a>
-            <a href="#/dashboard" className={`nav-link ${cleanHash === '#/dashboard' ? 'active' : ''}`}>
+            <a href="#/dashboard" className={`nav-link ${cleanHash === '#/dashboard' || cleanHash.startsWith('#/dashboard/') ? 'active' : ''}`}>
               <LayoutDashboard size={16} />
               <span>Dashboard</span>
             </a>
-            <a 
-              href="#/home?view=client-catalog" 
-              className={`nav-link ${currentHash.includes('view=client-catalog') ? 'active' : ''}`}
-              title="Preview how clients see your profile in the public directory"
-            >
-              <Eye size={15} />
-              <span>Directory Preview</span>
+          </>
+        ) : user?.role === 'client' ? (
+          <>
+            <a href="#/home" className={`nav-link ${(cleanHash === '#/' || cleanHash === '#/home') ? 'active' : ''}`}>
+              Find a Lawyer
+            </a>
+            <a href="#/dashboard" className={`nav-link ${cleanHash === '#/dashboard' || cleanHash.startsWith('#/dashboard/') ? 'active' : ''}`}>
+              <LayoutDashboard size={16} />
+              <span>My Consultations</span>
             </a>
           </>
         ) : (
@@ -65,12 +72,6 @@ export default function Navbar({ currentHash }) {
               <Briefcase size={15} />
               <span>For Advocates</span>
             </a>
-            {user && (
-              <a href="#/dashboard" className={`nav-link ${cleanHash === '#/dashboard' ? 'active' : ''}`}>
-                <LayoutDashboard size={16} />
-                <span>{user.role === 'admin' ? 'Admin Portal' : 'My Consultations'}</span>
-              </a>
-            )}
           </>
         )}
         

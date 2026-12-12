@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../App';
 import LawyerCard from '../components/LawyerCard';
 import Modal from '../components/Modal';
-import { Search, Sparkles, Filter, Calendar, AlertCircle, Briefcase, ShieldAlert, Users, Lightbulb, Landmark, Scale, FileText, ArrowRight, ChevronLeft, ChevronRight, Star, Quote } from 'lucide-react';
+import { updateHashRoute } from '../utils/urlState';
+import { Search, Sparkles, Filter, Calendar, AlertCircle, Briefcase, ShieldAlert, Users, Lightbulb, Landmark, Scale, FileText, ArrowRight, ChevronLeft, ChevronRight, Star, Quote, Award, Languages, CheckCircle } from 'lucide-react';
 
-export default function Home({ API_URL }) {
+export default function Home({ API_URL, params = {} }) {
   const { user, token } = useAuth();
   
   // Lawyer Listings
@@ -13,10 +14,35 @@ export default function Home({ API_URL }) {
   const [isWakingUp, setIsWakingUp] = useState(false);
   
   // Search & Filter State
-  const [practiceArea, setPracticeArea] = useState('');
-  const [language, setLanguage] = useState('');
-  const [maxFee, setMaxFee] = useState('');
-  const [searchTerm, setSearchTerm] = useState('');
+  const [practiceArea, setPracticeAreaState] = useState(params?.practiceArea || '');
+  const [language, setLanguageState] = useState(params?.language || '');
+  const [maxFee, setMaxFeeState] = useState(params?.maxFee || '');
+  const [searchTerm, setSearchTerm] = useState(params?.q || '');
+
+  const syncHomeFiltersUrl = (overrides = {}) => {
+    updateHashRoute('#/home', {
+      practiceArea: overrides.practiceArea !== undefined ? overrides.practiceArea : practiceArea,
+      language: overrides.language !== undefined ? overrides.language : language,
+      maxFee: overrides.maxFee !== undefined ? overrides.maxFee : maxFee,
+      lawyer: overrides.lawyer !== undefined ? overrides.lawyer : (profileLawyer?._id || ''),
+      book: overrides.book !== undefined ? overrides.book : (selectedLawyer?._id || '')
+    });
+  };
+
+  const setPracticeArea = (val) => {
+    setPracticeAreaState(val);
+    syncHomeFiltersUrl({ practiceArea: val });
+  };
+
+  const setLanguage = (val) => {
+    setLanguageState(val);
+    syncHomeFiltersUrl({ language: val });
+  };
+
+  const setMaxFee = (val) => {
+    setMaxFeeState(val);
+    syncHomeFiltersUrl({ maxFee: val });
+  };
 
   // AI Case Analysiser State
   const [caseDetails, setCaseDetails] = useState('');
@@ -31,6 +57,15 @@ export default function Home({ API_URL }) {
   const [bookingCaseDetails, setBookingCaseDetails] = useState('');
   const [bookingError, setBookingError] = useState('');
   const [bookingSuccess, setBookingSuccess] = useState(false);
+
+  // Detailed Lawyer Profile & Feedback Modal State
+  const [profileLawyer, setProfileLawyer] = useState(null);
+  const [profileData, setProfileData] = useState(null);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewNotice, setReviewNotice] = useState({ type: '', text: '' });
 
   // Reviews dataset
   const reviews = [
@@ -82,10 +117,48 @@ export default function Home({ API_URL }) {
     setCurrentReview((prev) => (prev + 1) % reviews.length);
   };
 
-  // Load Approved Lawyers on mount and when filters change
+  // Load Approved Lawyers on mount and when filters change + background auto-sync
   useEffect(() => {
     fetchLawyers();
+
+    const syncLawyers = () => {
+      if (document.visibilityState === 'visible') {
+        fetchLawyers(true);
+      }
+    };
+    const intervalId = setInterval(syncLawyers, 8000);
+    window.addEventListener('focus', syncLawyers);
+    document.addEventListener('visibilitychange', syncLawyers);
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('focus', syncLawyers);
+      document.removeEventListener('visibilitychange', syncLawyers);
+    };
   }, [practiceArea, language, maxFee]);
+
+  // Auto-sync open lawyer booking modal slots so newly published/booked slots reflect live
+  useEffect(() => {
+    if (!selectedLawyer) return;
+    const syncSlots = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+        const res = await fetch(`${API_URL}/slots/lawyer/${selectedLawyer._id}`, { headers });
+        if (res.ok) {
+          const data = await res.json();
+          setSlots(Array.isArray(data) ? data : []);
+        }
+      } catch (err) {
+        console.error('Background slot sync error:', err);
+      }
+    };
+    const intervalId = setInterval(syncSlots, 8000);
+    window.addEventListener('focus', syncSlots);
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('focus', syncSlots);
+    };
+  }, [selectedLawyer, token]);
 
   // Provide user feedback during Render free-tier cold starts
   useEffect(() => {
@@ -98,8 +171,8 @@ export default function Home({ API_URL }) {
     return () => clearTimeout(timer);
   }, [loadingLawyers]);
 
-  const fetchLawyers = async () => {
-    setLoadingLawyers(true);
+  const fetchLawyers = async (isBackground = false) => {
+    if (!isBackground) setLoadingLawyers(true);
     try {
       let url = `${API_URL}/lawyers?`;
       if (practiceArea) url += `practiceArea=${encodeURIComponent(practiceArea)}&`;
@@ -111,14 +184,14 @@ export default function Home({ API_URL }) {
       if (res.ok) {
         const data = await res.json();
         setLawyers(Array.isArray(data) ? data : []);
-      } else {
+      } else if (!isBackground) {
         setLawyers([]);
       }
     } catch (err) {
       console.error('Fetch lawyers error:', err);
-      setLawyers([]);
+      if (!isBackground) setLawyers([]);
     } finally {
-      setLoadingLawyers(false);
+      if (!isBackground) setLoadingLawyers(false);
     }
   };
 
@@ -139,18 +212,20 @@ export default function Home({ API_URL }) {
 
       if (res.ok) {
         const data = await res.json();
-        setAiResult(data);
+        const matchedArea = data.practiceArea || data.specialty || 'General Practice';
+        setAiResult({ ...data, practiceArea: matchedArea });
         // Automatically set the practiceArea filter based on suggestion!
-        setPracticeArea(data.practiceArea);
+        setPracticeArea(matchedArea);
       } else {
         throw new Error('AI analysis failed');
       }
     } catch (err) {
       console.error(err);
-      // Mock result fallback
+      // Legal fallback
       setAiResult({
+        practiceArea: 'General Practice',
         specialty: 'General Practice',
-        reasoning: 'AI recommendation. General Physician is recommended to evaluate chest discomfort and throat issues.'
+        reasoning: 'Consulting a General Practice advocate is recommended for your initial legal case evaluation.'
       });
       setPracticeArea('General Practice');
     } finally {
@@ -158,8 +233,84 @@ export default function Home({ API_URL }) {
     }
   };
 
+  // Open Detailed Lawyer Profile & Feedback Modal
+  const handleViewProfile = async (lawyer, updateUrl = true) => {
+    setProfileLawyer(lawyer);
+    setProfileData(null);
+    setLoadingProfile(true);
+    setReviewNotice({ type: '', text: '' });
+    setReviewRating(5);
+    setReviewComment('');
+    if (updateUrl && lawyer?._id) {
+      const targetHash = `#/home?lawyer=${lawyer._id}`;
+      if (window.location.hash !== targetHash) {
+        window.location.hash = targetHash;
+      }
+    }
+    try {
+      const res = await fetch(`${API_URL}/lawyers/${lawyer._id}/profile`);
+      if (res.ok) {
+        const data = await res.json();
+        setProfileData(data);
+      }
+    } catch (err) {
+      console.error('Error fetching lawyer profile:', err);
+    } finally {
+      setLoadingProfile(false);
+    }
+  };
+
+  // Auto-open lawyer profile if URL contains ?lawyer=<id>
+  useEffect(() => {
+    if (params?.lawyer && lawyers.length > 0 && profileLawyer?._id !== params.lawyer) {
+      const found = lawyers.find(l => l._id === params.lawyer);
+      if (found) {
+        handleViewProfile(found, false);
+      }
+    }
+  }, [params?.lawyer, lawyers]);
+
+  // Submit Rating & Feedback from Profile Modal
+  const handleSubmitProfileReview = async (e) => {
+    e.preventDefault();
+    if (!user || !token) {
+      window.location.hash = '#/login';
+      return;
+    }
+    setSubmittingReview(true);
+    setReviewNotice({ type: '', text: '' });
+    try {
+      const res = await fetch(`${API_URL}/lawyers/${profileLawyer._id}/reviews`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          rating: reviewRating,
+          comment: reviewComment
+        })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setReviewNotice({ type: 'success', text: data.message || 'Feedback submitted!' });
+        setReviewComment('');
+        // Refresh profile & directory ratings
+        handleViewProfile({ ...profileLawyer, rating: data.rating });
+        fetchLawyers(true);
+      } else {
+        setReviewNotice({ type: 'error', text: data.message || 'Could not submit review.' });
+      }
+    } catch (err) {
+      console.error(err);
+      setReviewNotice({ type: 'error', text: 'Server error submitting review.' });
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
   // Open booking modal
-  const handleBookClick = async (lawyer) => {
+  const handleBookClick = async (lawyer, updateUrl = true) => {
     if (!user) {
       window.location.hash = '#/login';
       return;
@@ -171,6 +322,9 @@ export default function Home({ API_URL }) {
     }
 
     setSelectedLawyer(lawyer);
+    if (updateUrl && lawyer?._id) {
+      syncHomeFiltersUrl({ book: lawyer._id, lawyer: '' });
+    }
     setLoadingSlots(true);
     setSelectedSlot(null);
     setBookingCaseDetails(caseDetails); // Auto-carry over landing page case details
@@ -224,11 +378,14 @@ export default function Home({ API_URL }) {
       const data = await res.json();
 
       if (res.ok) {
+        if (data?._id) {
+          sessionStorage.setItem('pendingPayAppointmentId', data._id);
+        }
         setBookingSuccess(true);
         setTimeout(() => {
           setSelectedLawyer(null);
           window.location.hash = '#/dashboard'; // Redirect to dashboard to pay
-        }, 1500);
+        }, 1200);
       } else {
         setBookingError(data.message || 'Failed to complete booking.');
       }
@@ -706,16 +863,194 @@ export default function Home({ API_URL }) {
                 key={lawyer._id} 
                 lawyer={lawyer} 
                 onBookClick={handleBookClick}
+                onViewProfile={handleViewProfile}
               />
             ))}
           </div>
         )}
       </section>
 
+      {/* Detailed Lawyer Profile & Feedback Modal */}
+      <Modal
+        isOpen={profileLawyer !== null}
+        onClose={() => {
+          setProfileLawyer(null);
+          if (window.location.hash.includes('lawyer=')) {
+            window.location.hash = '#/home';
+          }
+        }}
+        title={`Advocate Profile: Adv. ${profileLawyer?.name || ''}`}
+        maxWidth="680px"
+      >
+        {profileLawyer && (() => {
+          const detail = profileData?.lawyer || profileLawyer;
+          const lawyerReviews = profileData?.reviews || [];
+          const completedCount = profileData?.completedConsultations ?? 0;
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', maxHeight: '78vh', overflowY: 'auto', paddingRight: '4px' }}>
+              {/* Profile Header */}
+              <div style={{ display: 'flex', gap: '18px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <div className="lawyer-avatar-square" style={{ width: '80px', height: '80px', fontSize: '1.5rem' }}>
+                  {detail.profilePic ? (
+                    <img src={detail.profilePic} alt={detail.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    (detail.name || 'A').split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()
+                  )}
+                </div>
+                <div style={{ flex: 1, minWidth: '200px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <h3 style={{ margin: 0, fontSize: '1.35rem' }}>Adv. {detail.name}</h3>
+                    <span className="badge badge-success" style={{ fontSize: '0.7rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <CheckCircle size={11} /> Verified Bar Member
+                    </span>
+                  </div>
+                  <p style={{ margin: '6px 0', color: 'var(--primary)', fontWeight: 700, fontSize: '0.92rem' }}>
+                    {detail.practiceArea || 'General Practice'}
+                  </p>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 700, color: 'var(--text-main)' }}>
+                      <Star size={15} style={{ color: '#fbbf24', fill: '#fbbf24' }} />
+                      {detail.rating ? Number(detail.rating).toFixed(1) : '5.0'} / 5.0
+                      <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>
+                        ({profileData?.reviewCount ?? lawyerReviews.length} reviews)
+                      </span>
+                    </span>
+                    <span>• {completedCount} consultations completed</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Credentials Grid */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '12px', background: 'rgba(15, 23, 42, 0.02)', padding: '14px', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
+                <div>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block' }}>Bar License</span>
+                  <strong style={{ fontSize: '0.88rem' }}>{detail.barNumber || 'Verified'}</strong>
+                </div>
+                <div>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block' }}>Experience</span>
+                  <strong style={{ fontSize: '0.88rem' }}>{detail.experience || 0} Years</strong>
+                </div>
+                <div>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block' }}>Languages</span>
+                  <strong style={{ fontSize: '0.88rem' }}>{detail.languages?.join(', ') || 'English'}</strong>
+                </div>
+                <div>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block' }}>Consultation Fee</span>
+                  <strong style={{ fontSize: '0.95rem', color: '#10b981' }}>₹{detail.consultationFee}</strong>
+                </div>
+              </div>
+
+              {/* Client Reviews & Feedback */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <h4 style={{ margin: 0, fontSize: '1.05rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '8px' }}>
+                  Client Feedback & Ratings
+                </h4>
+                {loadingProfile ? (
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Loading profile & reviews...</p>
+                ) : lawyerReviews.length === 0 ? (
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: 0 }}>
+                    No client reviews yet. Be the first to share your experience after a consultation!
+                  </p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '220px', overflowY: 'auto', paddingRight: '4px' }}>
+                    {lawyerReviews.map(rev => (
+                      <div key={rev._id} style={{ padding: '12px 14px', borderRadius: '8px', background: 'rgba(15, 23, 42, 0.02)', border: '1px solid var(--border-color)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                          <strong style={{ fontSize: '0.88rem' }}>{rev.clientId?.name || 'Verified Client'}</strong>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
+                            {[1, 2, 3, 4, 5].map(star => (
+                              <Star key={star} size={13} style={{ color: '#fbbf24', fill: star <= rev.rating ? '#fbbf24' : 'transparent' }} />
+                            ))}
+                          </div>
+                        </div>
+                        {rev.comment && (
+                          <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                            {rev.comment}
+                          </p>
+                        )}
+                        <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)', display: 'block', marginTop: '4px' }}>
+                          {new Date(rev.updatedAt || rev.createdAt).toLocaleDateString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Client Feedback Form */}
+              {user?.role === 'client' && (
+                <form onSubmit={handleSubmitProfileReview} style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '14px', borderRadius: '10px', border: '1px solid var(--border-color)', background: 'rgba(15, 118, 110, 0.03)' }}>
+                  <strong style={{ fontSize: '0.9rem' }}>Rate & Review Adv. {detail.name}</strong>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    {[1, 2, 3, 4, 5].map(star => (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => setReviewRating(star)}
+                        style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '2px' }}
+                        title={`${star} Star${star > 1 ? 's' : ''}`}
+                      >
+                        <Star size={22} style={{ color: '#fbbf24', fill: star <= reviewRating ? '#fbbf24' : 'transparent' }} />
+                      </button>
+                    ))}
+                    <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginLeft: '6px' }}>{reviewRating} / 5</span>
+                  </div>
+                  <textarea
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    rows="2"
+                    className="form-textarea"
+                    placeholder="Share your feedback about the consultation..."
+                    style={{ width: '100%' }}
+                  />
+                  {reviewNotice.text && (
+                    <div style={{
+                      fontSize: '0.82rem',
+                      padding: '8px 10px',
+                      borderRadius: '6px',
+                      background: reviewNotice.type === 'success' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+                      color: reviewNotice.type === 'success' ? '#10b981' : '#ef4444'
+                    }}>
+                      {reviewNotice.text}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <button type="submit" className="btn btn-secondary" style={{ padding: '6px 14px', fontSize: '0.82rem' }} disabled={submittingReview}>
+                      {submittingReview ? 'Submitting...' : 'Submit Feedback'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Footer Actions */}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', borderTop: '1px solid var(--border-color)', paddingTop: '14px' }}>
+                <button type="button" onClick={() => setProfileLawyer(null)} className="btn btn-secondary">
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = detail;
+                    setProfileLawyer(null);
+                    handleBookClick(target);
+                  }}
+                  className="btn btn-primary"
+                >
+                  Book Consultation (₹{detail.consultationFee})
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
       {/* Slot Booking Modal */}
       <Modal 
         isOpen={selectedLawyer !== null} 
-        onClose={() => setSelectedLawyer(null)}
+        onClose={() => {
+          setSelectedLawyer(null);
+          syncHomeFiltersUrl({ book: '' });
+        }}
         title={`Book Consultation: Adv. ${selectedLawyer?.name}`}
       >
         {bookingSuccess ? (

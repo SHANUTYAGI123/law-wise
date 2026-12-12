@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../App';
 import ChatRoom from '../components/ChatRoom';
 import Modal from '../components/Modal';
-import { Calendar, Clock, Plus, Trash2, Check, X, FileSpreadsheet, PlusCircle, Sparkles, Send, Scale, Star, BadgePercent, User, Upload, AlertTriangle, FileText, ArrowRight, IndianRupee, Lock } from 'lucide-react';
+import { updateHashRoute } from '../utils/urlState';
+import { Calendar, Clock, Plus, Trash2, Check, X, FileSpreadsheet, PlusCircle, Sparkles, Send, Scale, Star, BadgePercent, User, Upload, AlertTriangle, FileText, ArrowRight, IndianRupee, Lock, MessageSquare } from 'lucide-react';
 
 // ─── Practice Area → Fee Guidance Map (mirrors LoginRegister) ──────────────────────
 // Keys match both registration specialties and dashboard practice areas
@@ -51,11 +52,40 @@ const SLOT_WINDOWS_30MIN = [
   { start: '19:30', end: '20:00', label: '07:30 PM – 08:00 PM' }
 ];
 
-export default function LawyerDashboard({ API_URL }) {
+export default function LawyerDashboard({ API_URL, subRoute = '', params = {} }) {
   const { user, setUser, token } = useAuth();
 
-  // Tab State
-  const [activeTab, setActiveTab] = useState('overview'); // overview, profile
+  // Tab State (synced with #/dashboard/<tab>)
+  const validTabs = ['bookings', 'slots', 'chats', 'profile'];
+  const initialTab = validTabs.includes(subRoute) ? subRoute : 'bookings';
+  const [activeTab, setActiveTabState] = useState(initialTab); // bookings, slots, chats, profile
+  const [selectedChatAppt, setSelectedChatApptState] = useState(null);
+
+  const syncLawyerUrl = (tab, overrides = {}) => {
+    const nextParams = {
+      filter: overrides.filter !== undefined ? overrides.filter : (bookingFilter !== 'all' ? bookingFilter : ''),
+      slotFilter: overrides.slotFilter !== undefined ? overrides.slotFilter : (slotFilter !== 'all' ? slotFilter : ''),
+      chat: overrides.chat !== undefined ? overrides.chat : (selectedChatAppt?._id || ''),
+      consult: overrides.consult !== undefined ? overrides.consult : (activeConsult?._id || '')
+    };
+    updateHashRoute(`#/dashboard/${tab}`, nextParams);
+  };
+
+  const setActiveTab = (tab) => {
+    setActiveTabState(tab);
+    syncLawyerUrl(tab);
+  };
+
+  const setSelectedChatAppt = (appt) => {
+    setSelectedChatApptState(appt);
+    syncLawyerUrl(activeTab, { chat: appt?._id || '' });
+  };
+
+  useEffect(() => {
+    if (subRoute && validTabs.includes(subRoute) && subRoute !== activeTab) {
+      setActiveTabState(subRoute);
+    }
+  }, [subRoute]);
 
   // Profile Form States
   const [profileName, setProfileName] = useState(user?.name || '');
@@ -145,9 +175,52 @@ export default function LawyerDashboard({ API_URL }) {
   // Appointments State
   const [appointments, setAppointments] = useState([]);
   const [loadingAppts, setLoadingAppts] = useState(false);
+  const [bookingFilter, setBookingFilterState] = useState(params?.filter || 'all'); // 'all' | 'pending' | 'accepted' | 'completed' | 'cancelled'
+  const [slotFilter, setSlotFilterState] = useState(params?.slotFilter || 'all'); // 'all' | 'available' | 'booked'
 
   // Active Consult State
-  const [activeConsult, setActiveConsult] = useState(null);
+  const [activeConsult, setActiveConsultState] = useState(null);
+
+  const setBookingFilter = (f) => {
+    setBookingFilterState(f);
+    syncLawyerUrl(activeTab, { filter: f === 'all' ? '' : f });
+  };
+
+  const setSlotFilter = (f) => {
+    setSlotFilterState(f);
+    syncLawyerUrl(activeTab, { slotFilter: f === 'all' ? '' : f });
+  };
+
+  const setActiveConsult = (apptOrUpdater) => {
+    if (typeof apptOrUpdater === 'function') {
+      setActiveConsultState(apptOrUpdater);
+      return;
+    }
+    setActiveConsultState(apptOrUpdater);
+    syncLawyerUrl(activeTab, { consult: apptOrUpdater?._id || '' });
+  };
+
+  // Restore filter / chat / consult from URL params
+  useEffect(() => {
+    if (params?.filter && params.filter !== bookingFilter) setBookingFilterState(params.filter);
+    if (!params?.filter && bookingFilter !== 'all') setBookingFilterState('all');
+    if (params?.slotFilter && params.slotFilter !== slotFilter) setSlotFilterState(params.slotFilter);
+    if (!params?.slotFilter && slotFilter !== 'all') setSlotFilterState('all');
+    if (appointments.length > 0) {
+      if (params?.chat) {
+        const foundChat = appointments.find(a => a._id === params.chat);
+        if (foundChat && selectedChatAppt?._id !== foundChat._id) setSelectedChatApptState(foundChat);
+      } else if (selectedChatAppt) {
+        setSelectedChatApptState(null);
+      }
+      if (params?.consult) {
+        const foundConsult = appointments.find(a => a._id === params.consult);
+        if (foundConsult && activeConsult?._id !== foundConsult._id) setActiveConsultState(foundConsult);
+      } else if (activeConsult) {
+        setActiveConsultState(null);
+      }
+    }
+  }, [params?.filter, params?.slotFilter, params?.chat, params?.consult, appointments]);
 
   // Client Case Documents State for current consultation
   const [clientReports, setClientReports] = useState([]);
@@ -165,6 +238,21 @@ export default function LawyerDashboard({ API_URL }) {
   useEffect(() => {
     fetchSlots();
     fetchAppointments();
+
+    const syncDashboard = () => {
+      if (document.visibilityState === 'visible') {
+        fetchSlots(true);
+        fetchAppointments(true);
+      }
+    };
+    const intervalId = setInterval(syncDashboard, 8000);
+    window.addEventListener('focus', syncDashboard);
+    document.addEventListener('visibilitychange', syncDashboard);
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('focus', syncDashboard);
+      document.removeEventListener('visibilitychange', syncDashboard);
+    };
   }, []);
 
   useEffect(() => {
@@ -194,8 +282,8 @@ export default function LawyerDashboard({ API_URL }) {
   };
 
   // Fetch Slots
-  const fetchSlots = async () => {
-    setLoadingSlots(true);
+  const fetchSlots = async (isBackground = false) => {
+    if (!isBackground) setLoadingSlots(true);
     try {
       const res = await fetch(`${API_URL}/slots/lawyer/${user._id}?all=true`, {
         headers: { 'Authorization': `Bearer ${token}` }
@@ -207,13 +295,13 @@ export default function LawyerDashboard({ API_URL }) {
     } catch (err) {
       console.error(err);
     } finally {
-      setLoadingSlots(false);
+      if (!isBackground) setLoadingSlots(false);
     }
   };
 
   // Fetch Appointments
-  const fetchAppointments = async () => {
-    setLoadingAppts(true);
+  const fetchAppointments = async (isBackground = false) => {
+    if (!isBackground) setLoadingAppts(true);
     try {
       const res = await fetch(`${API_URL}/appointments/my-bookings`, {
         headers: { 'Authorization': `Bearer ${token}` }
@@ -221,11 +309,16 @@ export default function LawyerDashboard({ API_URL }) {
       if (res.ok) {
         const data = await res.json();
         setAppointments(data);
+        setActiveConsult(prev => {
+          if (!prev) return null;
+          const fresh = Array.isArray(data) ? data.find(a => a._id === prev._id) : null;
+          return fresh || prev;
+        });
       }
     } catch (err) {
       console.error(err);
     } finally {
-      setLoadingAppts(false);
+      if (!isBackground) setLoadingAppts(false);
     }
   };
 
@@ -308,7 +401,8 @@ export default function LawyerDashboard({ API_URL }) {
       });
 
       if (res.ok) {
-        fetchAppointments();
+        fetchAppointments(true);
+        fetchSlots(true);
       } else {
         const data = await res.json();
         alert(data.message || 'Failed to update status.');
@@ -410,27 +504,49 @@ export default function LawyerDashboard({ API_URL }) {
           
           <div className="glass-panel" style={{ padding: '12px 20px', textAlign: 'center', minWidth: '150px', background: 'rgba(255, 255, 255, 0.7)' }}>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Total Earnings</span>
-            <h4 style={{ fontSize: '1.5rem', color: '#10b981', margin: 0 }}>₹{user.earnings || 0}</h4>
+            <h4 style={{ fontSize: '1.5rem', color: '#10b981', margin: 0 }}>
+              ₹{appointments
+                .filter(a => a.paymentStatus === 'paid')
+                .reduce((sum, a) => sum + (a.lawyerId?.consultationFee ?? user.consultationFee ?? 0), 0) || user.earnings || 0}
+            </h4>
           </div>
         </div>
       </div>
 
       {/* Tabs navigation */}
       {!activeConsult && (
-        <div style={{ display: 'flex', gap: '12px', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', marginTop: '-12px' }}>
+        <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', marginTop: '-12px' }}>
           <button
-            onClick={() => setActiveTab('overview')}
-            className={`btn ${activeTab === 'overview' ? 'btn-primary' : 'btn-secondary'}`}
-            style={{ padding: '8px 16px', fontSize: '0.9rem', borderRadius: '10px' }}
+            onClick={() => setActiveTab('bookings')}
+            className={`btn ${activeTab === 'bookings' ? 'btn-primary' : 'btn-secondary'}`}
+            style={{ padding: '8px 16px', fontSize: '0.9rem', borderRadius: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}
           >
-            Overview
+            <Scale size={15} />
+            <span>Consultations ({appointments.length})</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('slots')}
+            className={`btn ${activeTab === 'slots' ? 'btn-primary' : 'btn-secondary'}`}
+            style={{ padding: '8px 16px', fontSize: '0.9rem', borderRadius: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}
+          >
+            <Calendar size={15} />
+            <span>Slots Publication ({slots.length})</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('chats')}
+            className={`btn ${activeTab === 'chats' ? 'btn-primary' : 'btn-secondary'}`}
+            style={{ padding: '8px 16px', fontSize: '0.9rem', borderRadius: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}
+          >
+            <MessageSquare size={15} />
+            <span>Chats ({appointments.filter(a => a.paymentStatus === 'paid' && (a.status === 'accepted' || a.status === 'completed')).length})</span>
           </button>
           <button
             onClick={() => setActiveTab('profile')}
             className={`btn ${activeTab === 'profile' ? 'btn-primary' : 'btn-secondary'}`}
-            style={{ padding: '8px 16px', fontSize: '0.9rem', borderRadius: '10px' }}
+            style={{ padding: '8px 16px', fontSize: '0.9rem', borderRadius: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}
           >
-            My Profile
+            <User size={15} />
+            <span>My Profile</span>
           </button>
         </div>
       )}
@@ -861,8 +977,8 @@ export default function LawyerDashboard({ API_URL }) {
             </button>
           </form>
         </div>
-      ) : (
-        // Standard View (Slots Manager on Left, Appointments Queue on Right)
+      ) : activeTab === 'slots' ? (
+        /* SLOTS PUBLICATION & SCHEDULE PAGE */
         <div style={{ display: 'grid', gridTemplateColumns: '0.9fr 1.1fr', gap: '32px', alignItems: 'start' }}>
           
           {/* Slots Manager Column */}
@@ -920,14 +1036,42 @@ export default function LawyerDashboard({ API_URL }) {
 
             {/* Slots List */}
             <div className="glass-panel" style={{ padding: '24px' }}>
-              <h3 style={{ fontSize: '1.15rem', marginBottom: '16px' }}>Your Slots Schedule</h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
+                <h3 style={{ fontSize: '1.15rem', margin: 0 }}>Your Slots Schedule</h3>
+              </div>
+              {slots.length > 0 && (
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '14px' }}>
+                  {[
+                    { key: 'all', label: 'All', count: slots.length },
+                    { key: 'available', label: 'Available', count: slots.filter(s => s.status !== 'booked').length },
+                    { key: 'booked', label: 'Booked', count: slots.filter(s => s.status === 'booked').length }
+                  ].map(tab => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setSlotFilter(tab.key)}
+                      className={`btn ${slotFilter === tab.key ? 'btn-primary' : 'btn-secondary'}`}
+                      style={{ padding: '4px 10px', fontSize: '0.75rem', borderRadius: '999px' }}
+                    >
+                      {tab.label} ({tab.count})
+                    </button>
+                  ))}
+                </div>
+              )}
               {loadingSlots ? (
                 <div style={{ textAlign: 'center', padding: '10px' }}>Loading...</div>
               ) : slots.length === 0 ? (
                 <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>No slots published.</p>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '300px', overflowY: 'auto', paddingRight: '4px' }}>
-                  {slots.map(slot => (
+              ) : (() => {
+                const filteredSlots = slots.filter(s =>
+                  slotFilter === 'all' ? true : slotFilter === 'booked' ? s.status === 'booked' : s.status !== 'booked'
+                );
+                if (filteredSlots.length === 0) {
+                  return <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>No {slotFilter} slots.</p>;
+                }
+                return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '460px', overflowY: 'auto', paddingRight: '4px' }}>
+                  {filteredSlots.map(slot => (
                     <div key={slot._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: 'rgba(15, 23, 42, 0.02)', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
                       <div style={{ fontSize: '0.85rem' }}>
                         <strong>{slot.date}</strong> @ {slot.startTime} - {slot.endTime}
@@ -950,13 +1094,124 @@ export default function LawyerDashboard({ API_URL }) {
                     </div>
                   ))}
                 </div>
-              )}
+                );
+              })()}
             </div>
           </div>
+        </div>
+      ) : activeTab === 'chats' ? (
+        /* DEDICATED CHATS PAGE */
+        (() => {
+          const chatAppts = appointments.filter(a => a.paymentStatus === 'paid' && (a.status === 'accepted' || a.status === 'completed'));
+          const currentChat = selectedChatAppt ? (chatAppts.find(a => a._id === selectedChatAppt._id) || null) : null;
+          return (
+            <div style={{ display: 'grid', gridTemplateColumns: currentChat ? '0.85fr 1.15fr' : '1fr', gap: '28px', alignItems: 'start' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <h3 style={{ fontSize: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', margin: 0 }}>
+                  Client Consultation Chats
+                </h3>
+                {chatAppts.length === 0 ? (
+                  <div className="glass-panel" style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    <MessageSquare size={32} style={{ color: '#64748b', marginBottom: '10px', opacity: 0.6 }} />
+                    <p style={{ margin: 0 }}>No active paid consultations available for chat yet.</p>
+                  </div>
+                ) : (
+                  chatAppts.map(appt => {
+                    const isSelected = currentChat?._id === appt._id;
+                    return (
+                      <div
+                        key={appt._id}
+                        onClick={() => setSelectedChatAppt(isSelected ? null : appt)}
+                        className="glass-panel"
+                        style={{
+                          padding: '16px',
+                          cursor: 'pointer',
+                          borderColor: isSelected ? 'var(--primary)' : 'var(--border-color)',
+                          background: isSelected ? 'rgba(15, 118, 110, 0.05)' : undefined,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px'
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                          <strong style={{ fontSize: '1rem' }}>{appt.clientId?.name || 'Client'}</strong>
+                          <span className={`badge ${appt.status === 'completed' ? 'badge-success' : 'badge-warning'}`} style={{ textTransform: 'capitalize' }}>
+                            {appt.status}
+                          </span>
+                        </div>
+                        <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                          {appt.date} @ {appt.startTime}
+                        </span>
+                        <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {appt.caseDescription}
+                        </p>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveConsult(appt);
+                            }}
+                            className="btn btn-secondary"
+                            style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                          >
+                            Open Legal Opinion & Docs
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
 
-          {/* Appointments Queue Column */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            <h3 style={{ fontSize: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>Consultation Booking Requests</h3>
+              {currentChat && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedChatAppt(null)}
+                      className="btn btn-secondary"
+                      style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                    >
+                      Close Chat
+                    </button>
+                  </div>
+                  <ChatRoom
+                    appointmentId={currentChat._id}
+                    currentUser={user}
+                    partnerName={currentChat.clientId?.name}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })()
+      ) : (
+        /* CONSULTATIONS / BOOKINGS PAGE */
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            <h3 style={{ fontSize: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', margin: 0 }}>Consultation Booking Requests</h3>
+
+            {!loadingAppts && appointments.length > 0 && (
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {[
+                  { key: 'all', label: 'All', count: appointments.length },
+                  { key: 'pending', label: 'Pending', count: appointments.filter(a => a.status === 'pending').length },
+                  { key: 'accepted', label: 'Accepted', count: appointments.filter(a => a.status === 'accepted').length },
+                  { key: 'completed', label: 'Completed', count: appointments.filter(a => a.status === 'completed').length },
+                  { key: 'cancelled', label: 'Cancelled / Rejected', count: appointments.filter(a => a.status === 'cancelled' || a.status === 'rejected').length }
+                ].map(cat => (
+                  <button
+                    key={cat.key}
+                    type="button"
+                    onClick={() => setBookingFilter(cat.key)}
+                    className={`btn ${bookingFilter === cat.key ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ padding: '6px 12px', fontSize: '0.8rem', borderRadius: '999px' }}
+                  >
+                    {cat.label} ({cat.count})
+                  </button>
+                ))}
+              </div>
+            )}
 
             {loadingAppts ? (
               <div style={{ textAlign: 'center', padding: '40px' }}>Loading queue...</div>
@@ -965,8 +1220,28 @@ export default function LawyerDashboard({ API_URL }) {
                 <Clock size={32} style={{ color: '#64748b', marginBottom: '12px' }} />
                 <p>No active booking requests in queue.</p>
               </div>
-            ) : (
-              appointments.map(appt => (
+            ) : (() => {
+              const getApptPriority = (a) => {
+                if (a.status === 'accepted' && a.paymentStatus === 'paid') return 0;
+                if (a.status === 'pending' || a.status === 'accepted') return 1;
+                if (a.status === 'completed') return 2;
+                return 3; // cancelled, rejected, others
+              };
+              const filteredAppointments = [...appointments]
+                .sort((a, b) => getApptPriority(a) - getApptPriority(b))
+                .filter(appt => {
+                  if (bookingFilter === 'all') return true;
+                  if (bookingFilter === 'cancelled') return appt.status === 'cancelled' || appt.status === 'rejected';
+                  return appt.status === bookingFilter;
+                });
+              if (filteredAppointments.length === 0) {
+                return (
+                  <div className="glass-panel" style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    <p style={{ margin: 0 }}>No {bookingFilter === 'cancelled' ? 'cancelled or rejected' : bookingFilter} bookings.</p>
+                  </div>
+                );
+              }
+              return filteredAppointments.map(appt => (
                 <div key={appt._id} className="glass-panel" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px' }}>
                     <div>
@@ -1023,15 +1298,15 @@ export default function LawyerDashboard({ API_URL }) {
                       <span className="badge badge-success" style={{ padding: '6px 12px' }}>Consultation Finished</span>
                     )}
 
-                    {appt.status === 'cancelled' && (
-                      <span className="badge badge-danger" style={{ padding: '6px 12px' }}>Appointment Cancelled</span>
+                    {(appt.status === 'cancelled' || appt.status === 'rejected') && (
+                      <span className="badge badge-danger" style={{ padding: '6px 12px' }}>
+                        {appt.status === 'rejected' ? 'Appointment Rejected' : 'Appointment Cancelled'}
+                      </span>
                     )}
                   </div>
                 </div>
-              ))
-            )}
-          </div>
-
+              ));
+            })()}
         </div>
       )}
 

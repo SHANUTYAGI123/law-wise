@@ -2,24 +2,33 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../App';
 import ChatRoom from '../components/ChatRoom';
 import Modal from '../components/Modal';
-import { Calendar, CreditCard, MessageSquare, FileText, XCircle, Sparkles, Download, Scale, AlertTriangle, Upload, Trash2, ArrowRight, Zap, CheckCircle, Lock, Shield } from 'lucide-react';
+import { updateHashRoute } from '../utils/urlState';
+import { Calendar, CreditCard, MessageSquare, FileText, XCircle, Sparkles, Download, Scale, AlertTriangle, Upload, Trash2, ArrowRight, Zap, CheckCircle, Lock, Shield, Star } from 'lucide-react';
 
-export default function ClientDashboard({ API_URL }) {
+export default function ClientDashboard({ API_URL, subRoute = '', params = {} }) {
   const { user, token } = useAuth();
   
   // Bookings list
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [bookingFilter, setBookingFilterState] = useState(params?.filter || 'all'); // 'all' | 'unpaid' | 'active' | 'completed' | 'cancelled'
 
   // Selected Chat Session
-  const [activeConsultation, setActiveConsultation] = useState(null);
+  const [activeConsultation, setActiveConsultationState] = useState(null);
 
   // Selected AI Summary / Notes
-  const [selectedAIReview, setSelectedAIReview] = useState(null);
+  const [selectedAIReview, setSelectedAIReviewState] = useState(null);
+
+  // Rate Advocate Modal State
+  const [ratingAppt, setRatingApptState] = useState(null);
+  const [ratingValue, setRatingValue] = useState(5);
+  const [ratingComment, setRatingComment] = useState('');
+  const [ratingSubmitting, setRatingSubmitting] = useState(false);
+  const [ratingFeedback, setRatingFeedback] = useState({ type: '', text: '' });
 
   // Payment State
-  const [payingAppt, setPayingAppt] = useState(null);
+  const [payingAppt, setPayingApptState] = useState(null);
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [paymentSuccess, setPaymentSuccess] = useState(false);
   const [isMockPayment, setIsMockPayment] = useState(true);
@@ -40,7 +49,84 @@ export default function ClientDashboard({ API_URL }) {
   const [updatingPermId, setUpdatingPermId] = useState(null);
 
   // Tabs: 'appointments' or 'reports'
-  const [activeTab, setActiveTab] = useState('appointments');
+  const resolveClientTab = (route) => (route === 'documents' || route === 'reports' ? 'reports' : 'appointments');
+  const [activeTab, setActiveTabState] = useState(() => resolveClientTab(subRoute));
+
+  const syncClientUrl = (tab, overrides = {}) => {
+    const basePath = tab === 'reports' ? '#/dashboard/documents' : '#/dashboard/consultations';
+    updateHashRoute(basePath, {
+      filter: overrides.filter !== undefined ? overrides.filter : (bookingFilter !== 'all' ? bookingFilter : ''),
+      chat: overrides.chat !== undefined ? overrides.chat : (activeConsultation?._id || ''),
+      pay: overrides.pay !== undefined ? overrides.pay : (payingAppt?._id || ''),
+      rate: overrides.rate !== undefined ? overrides.rate : (ratingAppt?._id || ''),
+      summary: overrides.summary !== undefined ? overrides.summary : (selectedAIReview?._id || '')
+    });
+  };
+
+  const setActiveTab = (tab) => {
+    setActiveTabState(tab);
+    syncClientUrl(tab);
+  };
+
+  const setBookingFilter = (f) => {
+    setBookingFilterState(f);
+    syncClientUrl(activeTab, { filter: f === 'all' ? '' : f });
+  };
+
+  const setActiveConsultation = (apptOrUpdater) => {
+    if (typeof apptOrUpdater === 'function') {
+      setActiveConsultationState(apptOrUpdater);
+      return;
+    }
+    setActiveConsultationState(apptOrUpdater);
+    syncClientUrl(activeTab, { chat: apptOrUpdater?._id || '' });
+  };
+
+  const setPayingAppt = (appt) => {
+    setPayingApptState(appt);
+    syncClientUrl(activeTab, { pay: appt?._id || '' });
+  };
+
+  const setRatingAppt = (appt) => {
+    setRatingApptState(appt);
+    syncClientUrl(activeTab, { rate: appt?._id || '' });
+  };
+
+  const setSelectedAIReview = (appt) => {
+    setSelectedAIReviewState(appt);
+    syncClientUrl(activeTab, { summary: appt?._id || '' });
+  };
+
+  useEffect(() => {
+    if (subRoute) {
+      setActiveTabState(resolveClientTab(subRoute));
+    }
+  }, [subRoute]);
+
+  useEffect(() => {
+    if (params?.filter && params.filter !== bookingFilter) setBookingFilterState(params.filter);
+    if (!params?.filter && bookingFilter !== 'all') setBookingFilterState('all');
+    if (appointments.length > 0) {
+      if (params?.chat) {
+        const found = appointments.find(a => a._id === params.chat);
+        if (found && activeConsultation?._id !== found._id) setActiveConsultationState(found);
+      } else if (activeConsultation) {
+        setActiveConsultationState(null);
+      }
+      if (params?.rate) {
+        const found = appointments.find(a => a._id === params.rate);
+        if (found && ratingAppt?._id !== found._id) setRatingApptState(found);
+      } else if (ratingAppt) {
+        setRatingApptState(null);
+      }
+      if (params?.summary) {
+        const found = appointments.find(a => a._id === params.summary);
+        if (found && selectedAIReview?._id !== found._id) setSelectedAIReviewState(found);
+      } else if (selectedAIReview) {
+        setSelectedAIReviewState(null);
+      }
+    }
+  }, [params?.filter, params?.chat, params?.rate, params?.summary, appointments]);
   const [detailTab, setDetailTab] = useState('insights'); // insights, findings, chat
 
   useEffect(() => {
@@ -140,7 +226,19 @@ export default function ClientDashboard({ API_URL }) {
   };
 
   useEffect(() => {
+    const syncConsultations = () => {
+      if (document.visibilityState === 'visible') {
+        fetchMyConsultations(true);
+        fetchMyReports(true);
+      }
+    };
+    const intervalId = setInterval(syncConsultations, 8000);
+    window.addEventListener('focus', syncConsultations);
+    document.addEventListener('visibilitychange', syncConsultations);
     return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('focus', syncConsultations);
+      document.removeEventListener('visibilitychange', syncConsultations);
       if (pollingRef.current) clearTimeout(pollingRef.current);
     };
   }, []);
@@ -342,9 +440,11 @@ export default function ClientDashboard({ API_URL }) {
     }
   };
 
-  const fetchMyConsultations = async () => {
-    setLoading(true);
-    setError('');
+  const fetchMyConsultations = async (isBackground = false) => {
+    if (!isBackground) {
+      setLoading(true);
+      setError('');
+    }
     try {
       const res = await fetch(`${API_URL}/appointments/my-bookings`, {
         headers: { 'Authorization': `Bearer ${token}` }
@@ -352,16 +452,33 @@ export default function ClientDashboard({ API_URL }) {
       if (res.ok) {
         const data = await res.json();
         setAppointments(data);
-      } else {
+        setActiveConsultation(prev => {
+          if (!prev) return null;
+          const fresh = Array.isArray(data) ? data.find(a => a._id === prev._id) : null;
+          return fresh || prev;
+        });
+        const pendingPayId = sessionStorage.getItem('pendingPayAppointmentId');
+        if (pendingPayId && Array.isArray(data)) {
+          sessionStorage.removeItem('pendingPayAppointmentId');
+          const targetAppt = data.find(a => a._id === pendingPayId && a.paymentStatus === 'pending');
+          if (targetAppt) {
+            handleStartPayment(targetAppt);
+          }
+        }
+      } else if (!isBackground) {
         let errData = {};
         try { errData = await res.json(); } catch { /* ignore non-JSON errors */ }
         setError(errData?.message || 'Failed to retrieve bookings.');
       }
     } catch (err) {
       console.error(err);
-      setError('Connection failure. Could not reload dashboard.');
+      if (!isBackground) {
+        setError('Connection failure. Could not reload dashboard.');
+      }
     } finally {
-      setLoading(false);
+      if (!isBackground) {
+        setLoading(false);
+      }
     }
   };
 
@@ -560,6 +677,49 @@ export default function ClientDashboard({ API_URL }) {
   };
 
   // Download PDF
+  const handleOpenRatingModal = (appt) => {
+    setRatingAppt(appt);
+    setRatingValue(5);
+    setRatingComment('');
+    setRatingFeedback({ type: '', text: '' });
+  };
+
+  const handleSubmitRating = async (e) => {
+    e.preventDefault();
+    if (!ratingAppt?.lawyerId?._id) return;
+    setRatingSubmitting(true);
+    setRatingFeedback({ type: '', text: '' });
+    try {
+      const res = await fetch(`${API_URL}/lawyers/${ratingAppt.lawyerId._id}/reviews`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          rating: ratingValue,
+          comment: ratingComment,
+          appointmentId: ratingAppt._id
+        })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setRatingFeedback({ type: 'success', text: data.message || 'Feedback saved!' });
+        setTimeout(() => {
+          setRatingAppt(null);
+          fetchMyConsultations(true);
+        }, 1200);
+      } else {
+        setRatingFeedback({ type: 'error', text: data.message || 'Could not submit feedback.' });
+      }
+    } catch (err) {
+      console.error(err);
+      setRatingFeedback({ type: 'error', text: 'Server error saving feedback.' });
+    } finally {
+      setRatingSubmitting(false);
+    }
+  };
+
   const handleDownloadPDF = (apptId) => {
     window.open(`${API_URL}/appointments/${apptId}/legalOpinion/pdf?token=${token}`, '_blank');
     
@@ -667,7 +827,29 @@ export default function ClientDashboard({ API_URL }) {
           
           {/* Appointments List */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            <h3 style={{ fontSize: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>Your Scheduled Consultations</h3>
+            <h3 style={{ fontSize: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', margin: 0 }}>Your Scheduled Consultations</h3>
+
+            {!loading && appointments.length > 0 && (
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {[
+                  { key: 'all', label: 'All', count: appointments.length },
+                  { key: 'unpaid', label: 'Unpaid', count: appointments.filter(a => a.paymentStatus === 'pending' && a.status !== 'cancelled' && a.status !== 'rejected').length },
+                  { key: 'active', label: 'Active / Paid', count: appointments.filter(a => a.status === 'accepted' || (a.status === 'pending' && a.paymentStatus === 'paid')).length },
+                  { key: 'completed', label: 'Completed', count: appointments.filter(a => a.status === 'completed').length },
+                  { key: 'cancelled', label: 'Cancelled', count: appointments.filter(a => a.status === 'cancelled' || a.status === 'rejected').length }
+                ].map(cat => (
+                  <button
+                    key={cat.key}
+                    type="button"
+                    onClick={() => setBookingFilter(cat.key)}
+                    className={`btn ${bookingFilter === cat.key ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ padding: '6px 12px', fontSize: '0.8rem', borderRadius: '999px' }}
+                  >
+                    {cat.label} ({cat.count})
+                  </button>
+                ))}
+              </div>
+            )}
             
             {loading ? (
               <div style={{ textAlign: 'center', padding: '40px' }}>
@@ -679,8 +861,31 @@ export default function ClientDashboard({ API_URL }) {
                 <p>No booked consultations found.</p>
                 <a href="#/home" className="btn btn-primary" style={{ marginTop: '16px', fontSize: '0.85rem' }}>Find a Legal Expert</a>
               </div>
-            ) : (
-              appointments.map(appt => (
+            ) : (() => {
+              const getApptPriority = (a) => {
+                if (a.status === 'accepted' && a.paymentStatus === 'paid') return 0;
+                if (a.status === 'pending' || a.status === 'accepted') return 1;
+                if (a.status === 'completed') return 2;
+                return 3; // cancelled, rejected, others
+              };
+              const filteredAppointments = [...appointments]
+                .sort((a, b) => getApptPriority(a) - getApptPriority(b))
+                .filter(appt => {
+                  if (bookingFilter === 'all') return true;
+                  if (bookingFilter === 'unpaid') return appt.paymentStatus === 'pending' && appt.status !== 'cancelled' && appt.status !== 'rejected';
+                  if (bookingFilter === 'active') return appt.status === 'accepted' || (appt.status === 'pending' && appt.paymentStatus === 'paid');
+                  if (bookingFilter === 'completed') return appt.status === 'completed';
+                  if (bookingFilter === 'cancelled') return appt.status === 'cancelled' || appt.status === 'rejected';
+                  return true;
+                });
+              if (filteredAppointments.length === 0) {
+                return (
+                  <div className="glass-panel" style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    <p style={{ margin: 0 }}>No consultations in this category.</p>
+                  </div>
+                );
+              }
+              return filteredAppointments.map(appt => (
                 <div key={appt._id} className="glass-panel" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
                     <div style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
@@ -719,7 +924,7 @@ export default function ClientDashboard({ API_URL }) {
                   <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'flex-end', borderTop: '1px solid var(--border-color)', paddingTop: '16px' }}>
                     
                     {/* Unpaid Booking Actions */}
-                    {appt.status === 'pending' && appt.paymentStatus === 'pending' && (
+                    {(appt.status === 'pending' || appt.status === 'accepted') && appt.paymentStatus === 'pending' && (
                       <>
                         <button 
                           onClick={() => handleStartPayment(appt)} 
@@ -791,6 +996,18 @@ export default function ClientDashboard({ API_URL }) {
                       </>
                     )}
 
+                    {/* Rate Advocate Action for Paid / Completed Consultations */}
+                    {(appt.paymentStatus === 'paid' && (appt.status === 'accepted' || appt.status === 'completed')) && (
+                      <button
+                        onClick={() => handleOpenRatingModal(appt)}
+                        className="btn btn-secondary"
+                        style={{ padding: '8px 16px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px' }}
+                      >
+                        <Star size={14} style={{ color: '#fbbf24', fill: '#fbbf24' }} />
+                        <span>Rate Advocate</span>
+                      </button>
+                    )}
+
                     {/* Invoice Download Action for Paid/Completed */}
                     {(appt.paymentStatus === 'paid' || appt.paymentStatus === 'refunded') && (
                       <button 
@@ -816,8 +1033,8 @@ export default function ClientDashboard({ API_URL }) {
                     )}
                   </div>
                 </div>
-              ))
-            )}
+              ));
+            })()}
           </div>
 
           {/* Real-time Consultation Chat Area (Right Hand Panel) */}
@@ -1764,6 +1981,70 @@ export default function ClientDashboard({ API_URL }) {
               </button>
             </div>
           </div>
+        </Modal>
+      )}
+
+      {/* Rate Advocate Feedback Modal */}
+      {ratingAppt && (
+        <Modal
+          isOpen={ratingAppt !== null}
+          onClose={() => setRatingAppt(null)}
+          title={`Rate Adv. ${ratingAppt.lawyerId?.name || 'Advocate'}`}
+        >
+          <form onSubmit={handleSubmitRating} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+              Share your experience from your consultation on {ratingAppt.date} @ {ratingAppt.startTime}.
+            </p>
+            <div>
+              <label className="form-label" style={{ display: 'block', marginBottom: '8px' }}>Your Rating</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {[1, 2, 3, 4, 5].map(star => (
+                  <button
+                    key={star}
+                    type="button"
+                    onClick={() => setRatingValue(star)}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '2px' }}
+                  >
+                    <Star size={28} style={{ color: '#fbbf24', fill: star <= ratingValue ? '#fbbf24' : 'transparent' }} />
+                  </button>
+                ))}
+                <span style={{ fontWeight: 700, fontSize: '0.95rem', marginLeft: '6px' }}>{ratingValue} / 5</span>
+              </div>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Written Feedback (Optional)</label>
+              <textarea
+                value={ratingComment}
+                onChange={(e) => setRatingComment(e.target.value)}
+                rows="3"
+                className="form-textarea"
+                placeholder="How helpful was the legal advice, clarity, and professionalism?"
+                style={{ width: '100%' }}
+              />
+            </div>
+
+            {ratingFeedback.text && (
+              <div style={{
+                padding: '10px 12px',
+                borderRadius: '8px',
+                fontSize: '0.85rem',
+                background: ratingFeedback.type === 'success' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+                color: ratingFeedback.type === 'success' ? '#10b981' : '#ef4444'
+              }}>
+                {ratingFeedback.text}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
+              <button type="button" onClick={() => setRatingAppt(null)} className="btn btn-secondary">
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={ratingSubmitting}>
+                {ratingSubmitting ? 'Submitting...' : 'Submit Feedback'}
+              </button>
+            </div>
+          </form>
         </Modal>
       )}
 

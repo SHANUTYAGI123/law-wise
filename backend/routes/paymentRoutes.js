@@ -89,10 +89,22 @@ router.post('/create-order', protect, authorize('client'), async (req, res) => {
  * @access  Private (Client only)
  */
 router.post('/verify', protect, authorize('client'), async (req, res) => {
-  const { appointmentId, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
+  const { appointmentId, razorpay_order_id, razorpay_payment_id, razorpay_signature, simulateSuccess } = req.body;
 
-  if (!appointmentId || !razorpay_order_id || !razorpay_payment_id) {
+  const allowSimulation = !razorpayInstance ||
+    (process.env.RAZORPAY_KEY_ID || '').startsWith('rzp_test_') ||
+    process.env.NODE_ENV !== 'production';
+
+  if (!appointmentId) {
+    return res.status(400).json({ message: 'Appointment ID is required.' });
+  }
+
+  if (!simulateSuccess && (!razorpay_order_id || !razorpay_payment_id)) {
     return res.status(400).json({ message: 'Missing required payment verification details.' });
+  }
+
+  if (simulateSuccess && !allowSimulation) {
+    return res.status(403).json({ message: 'Payment simulation is disabled in live mode.' });
   }
 
   try {
@@ -108,8 +120,12 @@ router.post('/verify', protect, authorize('client'), async (req, res) => {
       return res.status(403).json({ message: 'Not authorized: You are not the client for this consultation.' });
     }
 
-    // Signature verification if real Razorpay is active
-    if (razorpayInstance && process.env.RAZORPAY_KEY_SECRET) {
+    let finalPaymentId = razorpay_payment_id;
+
+    if (simulateSuccess) {
+      finalPaymentId = `pay_sim_${crypto.randomBytes(8).toString('hex')}`;
+    } else if (razorpayInstance && process.env.RAZORPAY_KEY_SECRET) {
+      // Signature verification if real Razorpay is active
       const generatedSignature = crypto
         .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
         .update(`${razorpay_order_id}|${razorpay_payment_id}`)
@@ -120,9 +136,18 @@ router.post('/verify', protect, authorize('client'), async (req, res) => {
       }
     }
 
+    const wasAlreadyPaid = appointment.paymentStatus === 'paid';
+    const fee = appointment.lawyerId?.consultationFee || 1000;
+
     appointment.paymentStatus = 'paid';
-    appointment.paymentId = razorpay_payment_id;
+    appointment.paymentId = finalPaymentId;
     await appointment.save();
+
+    if (!wasAlreadyPaid && appointment.lawyerId) {
+      await User.findByIdAndUpdate(appointment.lawyerId._id || appointment.lawyerId, {
+        $inc: { earnings: fee }
+      });
+    }
 
     // Send confirmation email (non-blocking)
     if (appointment.clientId?.email) {
@@ -130,8 +155,8 @@ router.post('/verify', protect, authorize('client'), async (req, res) => {
         appointment.clientId.email,
         appointment.clientId.name,
         appointment.lawyerId?.name || 'Advocate',
-        appointment.lawyerId?.consultationFee || 1000,
-        razorpay_payment_id
+        fee,
+        finalPaymentId
       ).catch(err => {
         console.error('Error sending payment confirmation email:', err.message);
       });
@@ -172,17 +197,25 @@ router.post('/mock-confirm', protect, authorize('client'), async (req, res) => {
       return res.status(403).json({ message: 'Not authorized: You are not the client for this consultation.' });
     }
 
+    const wasAlreadyPaid = appointment.paymentStatus === 'paid';
+    const fee = appointment.lawyerId?.consultationFee || 1000;
     const mockPaymentId = `pay_mock_${crypto.randomBytes(8).toString('hex')}`;
     appointment.paymentStatus = 'paid';
     appointment.paymentId = mockPaymentId;
     await appointment.save();
+
+    if (!wasAlreadyPaid && appointment.lawyerId) {
+      await User.findByIdAndUpdate(appointment.lawyerId._id || appointment.lawyerId, {
+        $inc: { earnings: fee }
+      });
+    }
 
     if (appointment.clientId?.email) {
       emailService.sendPaymentConfirmation(
         appointment.clientId.email,
         appointment.clientId.name,
         appointment.lawyerId?.name || 'Advocate',
-        appointment.lawyerId?.consultationFee || 1000,
+        fee,
         mockPaymentId
       ).catch(err => {
         console.error('Error sending payment confirmation email:', err.message);
@@ -201,14 +234,19 @@ router.post('/mock-confirm', protect, authorize('client'), async (req, res) => {
 
 /**
  * @route   POST /api/payments/:id/refund
+ * @route   POST /api/payments/refund
  * @desc    Refund a paid appointment (Admin or automatic system trigger)
  * @access  Private (Admin only)
  */
-router.post('/:id/refund', protect, authorize('admin'), async (req, res) => {
+const handleRefund = async (req, res) => {
+  const targetId = req.params.id || req.body.appointmentId;
+  if (!targetId) {
+    return res.status(400).json({ message: 'Appointment ID is required.' });
+  }
   try {
-    const appointment = await Appointment.findById(req.params.id)
+    const appointment = await Appointment.findById(targetId)
       .populate('clientId', 'name email')
-      .populate('lawyerId', 'name email');
+      .populate('lawyerId', 'name email consultationFee');
 
     if (!appointment) {
       return res.status(404).json({ message: 'Appointment not found' });
@@ -218,9 +256,16 @@ router.post('/:id/refund', protect, authorize('admin'), async (req, res) => {
       return res.status(400).json({ message: 'Cannot refund: Appointment payment status is not paid.' });
     }
 
+    const fee = appointment.lawyerId?.consultationFee || 1000;
     appointment.paymentStatus = 'refunded';
     appointment.status = 'cancelled';
     await appointment.save();
+
+    if (appointment.lawyerId) {
+      await User.findByIdAndUpdate(appointment.lawyerId._id || appointment.lawyerId, [
+        { $set: { earnings: { $max: [0, { $subtract: ['$earnings', fee] }] } } }
+      ]);
+    }
 
     res.json({
       message: 'Payment refunded successfully.',
@@ -230,6 +275,9 @@ router.post('/:id/refund', protect, authorize('admin'), async (req, res) => {
     console.error('Refund error:', error.message);
     res.status(500).json({ message: 'Server error processing refund' });
   }
-});
+};
+
+router.post('/refund', protect, authorize('admin'), handleRefund);
+router.post('/:id/refund', protect, authorize('admin'), handleRefund);
 
 module.exports = router;

@@ -1,14 +1,14 @@
 import React from 'react';
 import { Star, DollarSign, Languages, Award, Scale } from 'lucide-react';
 
-export default function LawyerCard({ lawyer, onBookClick }) {
+export default function LawyerCard({ lawyer, onBookClick, onViewProfile }) {
   const getInitials = (name) => {
     return name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
   };
 
   return (
     <div className="lawyer-card glass-panel animate-fade-in">
-      <div style={{ display: 'flex', alignItems: 'center', gap: '18px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '18px', cursor: onViewProfile ? 'pointer' : 'default' }} onClick={() => onViewProfile && onViewProfile(lawyer)}>
         <div className="lawyer-avatar-square">
           {lawyer.profilePic ? (
             <img 
@@ -65,13 +65,25 @@ export default function LawyerCard({ lawyer, onBookClick }) {
         </div>
       </div>
 
-      <button 
-        onClick={() => onBookClick(lawyer)} 
-        className="btn btn-primary"
-        style={{ width: '100%', marginTop: 'auto', padding: '12px', borderRadius: '12px', fontSize: '0.95rem' }}
-      >
-        Book Consultation
-      </button>
+      <div style={{ display: 'flex', gap: '10px', marginTop: 'auto' }}>
+        {onViewProfile && (
+          <button
+            type="button"
+            onClick={() => onViewProfile(lawyer)}
+            className="btn btn-secondary"
+            style={{ flex: 1, padding: '12px', borderRadius: '12px', fontSize: '0.9rem' }}
+          >
+            View Profile
+          </button>
+        )}
+        <button 
+          onClick={() => onBookClick(lawyer)} 
+          className="btn btn-primary"
+          style={{ flex: 1.3, padding: '12px', borderRadius: '12px', fontSize: '0.9rem' }}
+        >
+          Book Consultation
+        </button>
+      </div>
     </div>
   );
 }

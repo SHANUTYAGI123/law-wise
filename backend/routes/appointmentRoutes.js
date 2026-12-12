@@ -3,6 +3,7 @@ const router = express.Router();
 const Appointment = require('../models/Appointment');
 const Slot = require('../models/Slot');
 const User = require('../models/User');
+const Message = require('../models/Message');
 const LegalOpinion = require('../models/LegalOpinion');
 const { protect } = require('../middleware/auth');
 const { authorize } = require('../middleware/role');
@@ -244,9 +245,15 @@ router.put('/:id/status', protect, async (req, res) => {
     if (status === 'cancelled' || status === 'rejected') {
       await Slot.findByIdAndUpdate(appointment.slotId, { status: 'available' });
 
-      // If client already paid, initiate refund
+      // If client already paid, initiate refund and deduct lawyer earnings
       if (appointment.paymentStatus === 'paid') {
         appointment.paymentStatus = 'refunded';
+        const fee = appointment.lawyerId?.consultationFee || 1000;
+        if (appointment.lawyerId) {
+          await User.findByIdAndUpdate(appointment.lawyerId._id || appointment.lawyerId, [
+            { $set: { earnings: { $max: [0, { $subtract: ['$earnings', fee] }] } } }
+          ]);
+        }
       }
     }
 
@@ -277,7 +284,7 @@ router.put('/:id/status', protect, async (req, res) => {
  * @desc    Submit a formal legal opinion / consultation assessment (Lawyer only)
  * @access  Private (Lawyer only)
  */
-router.post('/:id/opinion', protect, authorize('lawyer'), async (req, res) => {
+const submitLegalOpinionHandler = async (req, res) => {
   const { legalAssessment, recommendations, notes } = req.body;
 
   if (!legalAssessment || !legalAssessment.trim()) {
@@ -333,14 +340,18 @@ router.post('/:id/opinion', protect, authorize('lawyer'), async (req, res) => {
     console.error('Submit legal opinion error:', error.message);
     res.status(500).json({ message: 'Server error saving legal opinion' });
   }
-});
+};
+
+router.post('/:id/opinion', protect, authorize('lawyer'), submitLegalOpinionHandler);
+router.post('/:id/legalOpinion', protect, authorize('lawyer'), submitLegalOpinionHandler);
 
 /**
  * @route   GET /api/appointments/:id/opinion
+ * @route   GET /api/appointments/:id/legalOpinion
  * @desc    Get the legal opinion associated with an appointment
  * @access  Private
  */
-router.get('/:id/opinion', protect, async (req, res) => {
+const getLegalOpinionHandler = async (req, res) => {
   try {
     const opinion = await LegalOpinion.findOne({ appointmentId: req.params.id });
     if (!opinion) {
@@ -361,7 +372,10 @@ router.get('/:id/opinion', protect, async (req, res) => {
     console.error('Fetch legal opinion error:', error.message);
     res.status(500).json({ message: 'Server error fetching legal opinion' });
   }
-});
+};
+
+router.get('/:id/opinion', protect, getLegalOpinionHandler);
+router.get('/:id/legalOpinion', protect, getLegalOpinionHandler);
 
 // Helper to resolve user from either Bearer header or query parameter (e.g. for window.open PDF downloads)
 const resolveUserFromReq = async (req) => {
@@ -494,13 +508,18 @@ router.post('/:id/ai-summary', protect, async (req, res) => {
       return res.status(404).json({ message: 'Appointment not found' });
     }
 
-    const summaryResult = await aiService.generateConsultationSummary(
-      appointment.caseDescription,
-      appointment.aiPracticeAreaSuggestion
-    );
+    const [chatHistory, legalOpinion] = await Promise.all([
+      Message.find({ appointmentId: appointment._id }).sort({ createdAt: 1 }),
+      LegalOpinion.findOne({ appointmentId: appointment._id })
+    ]);
 
-    appointment.aiSummary = summaryResult.summary || '';
-    appointment.followUpReminder = summaryResult.followUpReminder || '';
+    const [summaryText, followUpText] = await Promise.all([
+      aiService.generateConsultationSummary(chatHistory, legalOpinion),
+      aiService.generateFollowUpReminder(chatHistory, legalOpinion)
+    ]);
+
+    appointment.aiSummary = summaryText || '';
+    appointment.followUpReminder = followUpText || '';
     await appointment.save();
 
     res.json({
