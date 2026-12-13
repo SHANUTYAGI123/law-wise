@@ -8,20 +8,20 @@ import { Calendar, Clock, Plus, Trash2, Check, X, FileSpreadsheet, PlusCircle, S
 // ─── Practice Area → Fee Guidance Map (mirrors LoginRegister) ──────────────────────
 // Keys match both registration specialties and dashboard practice areas
 const PRACTICE_AREA_FEES = {
-  'General Practice':          { min: 500,  suggested: 800,  max: 2000 },
-  'Corporate & Commercial Law':{ min: 2000, suggested: 3000, max: 8000 },
-  'Corporate Lawyer':          { min: 2000, suggested: 3000, max: 8000 },
-  'Criminal Defense':          { min: 1500, suggested: 2000, max: 6000 },
-  'Criminal Lawyer':           { min: 1500, suggested: 2000, max: 6000 },
-  'Family & Matrimonial Law':  { min: 800,  suggested: 1200, max: 3500 },
-  'Family Law':                { min: 800,  suggested: 1200, max: 3500 },
-  'Intellectual Property':     { min: 2000, suggested: 3500, max: 9000 },
-  'Real Estate & Property Law':{ min: 1000, suggested: 1800, max: 5000 },
-  'Real Estate Law':           { min: 1000, suggested: 1800, max: 5000 },
-  'Civil Litigation':          { min: 1000, suggested: 1500, max: 4500 },
-  'Labor & Employment':        { min: 800,  suggested: 1200, max: 3000 },
-  'Tax & Financial Law':       { min: 1500, suggested: 2500, max: 7000 },
-  'Immigration Law':           { min: 1200, suggested: 2000, max: 5000 },
+  'General Practice': { min: 500, suggested: 800, max: 2000 },
+  'Corporate & Commercial Law': { min: 2000, suggested: 3000, max: 8000 },
+  'Corporate Lawyer': { min: 2000, suggested: 3000, max: 8000 },
+  'Criminal Defense': { min: 1500, suggested: 2000, max: 6000 },
+  'Criminal Lawyer': { min: 1500, suggested: 2000, max: 6000 },
+  'Family & Matrimonial Law': { min: 800, suggested: 1200, max: 3500 },
+  'Family Law': { min: 800, suggested: 1200, max: 3500 },
+  'Intellectual Property': { min: 2000, suggested: 3500, max: 9000 },
+  'Real Estate & Property Law': { min: 1000, suggested: 1800, max: 5000 },
+  'Real Estate Law': { min: 1000, suggested: 1800, max: 5000 },
+  'Civil Litigation': { min: 1000, suggested: 1500, max: 4500 },
+  'Labor & Employment': { min: 800, suggested: 1200, max: 3000 },
+  'Tax & Financial Law': { min: 1500, suggested: 2500, max: 7000 },
+  'Immigration Law': { min: 1200, suggested: 2000, max: 5000 },
 };
 
 // ─── 30-Minute Consultation Window Presets ───────────────────────────────────────
@@ -165,7 +165,7 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
       setProfileSaveLoading(false);
     }
   };
-  
+
   // Slots State
   const [slots, setSlots] = useState([]);
   const [slotDate, setSlotDate] = useState(new Date().toISOString().split('T')[0]);
@@ -498,7 +498,7 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }} className="animate-fade-in">
-      
+
       {/* Header & Earnings */}
       <div className="dashboard-banner glass-panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', boxSizing: 'border-box' }}>
         <div>
@@ -521,7 +521,7 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
               {user.rating ? user.rating.toFixed(1) : '5.0'}
             </h4>
           </div>
-          
+
           <div className="glass-panel" style={{ padding: '12px 20px', textAlign: 'center', minWidth: '150px', background: 'rgba(255, 255, 255, 0.7)' }}>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Total Earnings</span>
             <h4 style={{ fontSize: '1.5rem', color: '#10b981', margin: 0 }}>
@@ -579,8 +579,8 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
             <h3 style={{ fontSize: '1.4rem' }}>
               Consulting: <span style={{ color: 'var(--primary)' }}>{activeConsult.clientId?.name}</span>
             </h3>
-            <button 
-              onClick={() => setActiveConsult(null)} 
+            <button
+              onClick={() => setActiveConsult(null)}
               className="btn btn-secondary"
               style={{ padding: '6px 12px', fontSize: '0.85rem' }}
             >
@@ -590,7 +590,7 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '32px', alignItems: 'start' }}>
             {/* Left: Chat */}
-            <ChatRoom 
+            <ChatRoom
               appointmentId={activeConsult._id}
               currentUser={user}
               partnerName={activeConsult.clientId?.name}
@@ -598,7 +598,7 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
 
             {/* Right Side Consultation Workspace Panel */}
             <div className="glass-panel" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-              
+
               {/* Secondary Tabs */}
               <div style={{ display: 'flex', gap: '10px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
                 <button
@@ -630,7 +630,7 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
                   </div>
 
                   <form onSubmit={handleOpinionSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                    
+
                     {/* Legal Assessment */}
                     <div className="form-group">
                       <label className="form-label">Legal Assessment & Matter Summary</label>
@@ -648,10 +648,10 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                         <label className="form-label" style={{ margin: 0 }}>Recommended Legal Actions & Next Steps</label>
-                        <button 
-                          type="button" 
-                          onClick={addRecommendationRow} 
-                          className="btn btn-secondary" 
+                        <button
+                          type="button"
+                          onClick={addRecommendationRow}
+                          className="btn btn-secondary"
                           style={{ padding: '4px 8px', fontSize: '0.75rem', display: 'flex', gap: '4px' }}
                         >
                           <PlusCircle size={12} /> Add Legal Action
@@ -662,47 +662,47 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
                         {recommendations.map((item, index) => (
                           <div key={index} style={{ display: 'flex', gap: '8px', alignItems: 'center', background: 'rgba(15, 23, 42, 0.02)', padding: '10px', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1.5 }}>
-                              <input 
-                                type="text" 
-                                value={item.name} 
-                                onChange={(e) => handleRecommendationChange(index, 'name', e.target.value)} 
-                                placeholder="Action (e.g. Issue Legal Notice)" 
-                                className="form-input" 
+                              <input
+                                type="text"
+                                value={item.name}
+                                onChange={(e) => handleRecommendationChange(index, 'name', e.target.value)}
+                                placeholder="Action (e.g. Issue Legal Notice)"
+                                className="form-input"
                                 style={{ padding: '6px 10px', fontSize: '0.8rem' }}
                               />
                             </div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
-                              <input 
-                                type="text" 
-                                value={item.dosage} 
-                                onChange={(e) => handleRecommendationChange(index, 'dosage', e.target.value)} 
-                                placeholder="Details (e.g. Section 138 NI Act)" 
-                                className="form-input" 
+                              <input
+                                type="text"
+                                value={item.dosage}
+                                onChange={(e) => handleRecommendationChange(index, 'dosage', e.target.value)}
+                                placeholder="Details (e.g. Section 138 NI Act)"
+                                className="form-input"
                                 style={{ padding: '6px 10px', fontSize: '0.8rem' }}
                               />
                             </div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
-                              <input 
-                                type="text" 
-                                value={item.frequency} 
-                                onChange={(e) => handleRecommendationChange(index, 'frequency', e.target.value)} 
-                                placeholder="Timeline (e.g. Within 15 days)" 
-                                className="form-input" 
+                              <input
+                                type="text"
+                                value={item.frequency}
+                                onChange={(e) => handleRecommendationChange(index, 'frequency', e.target.value)}
+                                placeholder="Timeline (e.g. Within 15 days)"
+                                className="form-input"
                                 style={{ padding: '6px 10px', fontSize: '0.8rem' }}
                               />
                             </div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
-                              <input 
-                                type="text" 
-                                value={item.duration} 
-                                onChange={(e) => handleRecommendationChange(index, 'duration', e.target.value)} 
-                                placeholder="Notes (e.g. Speed Post)" 
-                                className="form-input" 
+                              <input
+                                type="text"
+                                value={item.duration}
+                                onChange={(e) => handleRecommendationChange(index, 'duration', e.target.value)}
+                                placeholder="Notes (e.g. Speed Post)"
+                                className="form-input"
                                 style={{ padding: '6px 10px', fontSize: '0.8rem' }}
                               />
                             </div>
-                            <button 
-                              type="button" 
+                            <button
+                              type="button"
                               onClick={() => removeRecommendationRow(index)}
                               className="btn btn-danger"
                               style={{ padding: '8px', borderRadius: '6px' }}
@@ -727,8 +727,8 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
                       />
                     </div>
 
-                    <button 
-                      type="submit" 
+                    <button
+                      type="submit"
                       className="btn btn-primary"
                       style={{ width: '100%', padding: '12px' }}
                       disabled={submittingOpinion}
@@ -750,7 +750,7 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
                       <span><strong>Privileged Access:</strong> Strict confidentiality active. Only case documents specifically entrusted to your legal representation are displayed.</span>
                     </div>
                   </div>
-                  
+
                   {loadingClientReports ? (
                     <div style={{ textAlign: 'center', padding: '40px' }}>
                       <div style={{ width: '24px', height: '24px', border: '2px solid rgba(15, 118, 110, 0.15)', borderTopColor: 'var(--primary)', borderRadius: '50%', animation: 'spin 1s linear infinite', margin: '0 auto' }}></div>
@@ -764,12 +764,12 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '420px', overflowY: 'auto', paddingRight: '4px' }}>
                       {clientReports.map(report => (
-                        <div 
-                          key={report._id} 
-                          style={{ 
-                            padding: '14px', 
-                            background: 'rgba(15, 23, 42, 0.02)', 
-                            border: '1px solid var(--border-color)', 
+                        <div
+                          key={report._id}
+                          style={{
+                            padding: '14px',
+                            background: 'rgba(15, 23, 42, 0.02)',
+                            border: '1px solid var(--border-color)',
                             borderRadius: '10px',
                             display: 'flex',
                             justifyContent: 'space-between',
@@ -788,7 +788,7 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
                               Severity: <strong style={{ color: ['high', 'critical'].includes(report.analysis?.severity) ? '#ef4444' : 'inherit' }}>{report.analysis?.severity || "low"}</strong> | {new Date(report.createdAt).toLocaleDateString()}
                             </span>
                           </div>
-                          <button 
+                          <button
                             type="button"
                             onClick={() => {
                               setSelectedClientReport(report);
@@ -840,7 +840,7 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
                   <img src={profilePicPreview} alt="Profile preview" style={{ width: '80px', height: '80px', borderRadius: '50%', objectFit: 'cover', border: '3px solid var(--primary)' }} />
                 ) : (
                   <div style={{ width: '80px', height: '80px', borderRadius: '50%', background: 'var(--primary-glow)', color: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.75rem', fontWeight: 700, border: '1px solid var(--border-color)' }}>
-                    {profileName ? profileName.split(' ').filter(Boolean).map(n => n[0]).join('').slice(0,2).toUpperCase() : 'LW'}
+                    {profileName ? profileName.split(' ').filter(Boolean).map(n => n[0]).join('').slice(0, 2).toUpperCase() : 'LW'}
                   </div>
                 )}
               </div>
@@ -931,51 +931,51 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
 
             {/* Experience & Fee */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
-               <div className="form-group">
-                 <label className="form-label">Experience (years)</label>
-                 <input
-                   type="number"
-                   min="0"
-                   value={profileExperience}
-                   onChange={(e) => setProfileExperience(e.target.value)}
-                   required
-                   className="form-input"
-                 />
-               </div>
+              <div className="form-group">
+                <label className="form-label">Experience (years)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={profileExperience}
+                  onChange={(e) => setProfileExperience(e.target.value)}
+                  required
+                  className="form-input"
+                />
+              </div>
 
-               <div className="form-group">
-                 <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                   Consultation Fee (₹)
-                   {PRACTICE_AREA_FEES[profileSpeciality] && (
-                     <span style={{
-                       fontSize: '0.7rem', fontWeight: 600, padding: '1px 7px',
-                       background: 'var(--primary-glow)', color: 'var(--primary)',
-                       borderRadius: '20px', border: '1px solid var(--border-color-glow)',
-                       whiteSpace: 'nowrap'
-                     }}>
-                       ₹{PRACTICE_AREA_FEES[profileSpeciality].min.toLocaleString('en-IN')}
-                       –₹{PRACTICE_AREA_FEES[profileSpeciality].max.toLocaleString('en-IN')}
-                     </span>
-                   )}
-                 </label>
-                 <div style={{ position: 'relative' }}>
-                   <IndianRupee size={15} style={{ position: 'absolute', left: '12px', top: '13px', color: '#64748b' }} />
-                   <input
-                     type="number"
-                     min={PRACTICE_AREA_FEES[profileSpeciality]?.min ?? 500}
-                     value={profileFee}
-                     onChange={(e) => setProfileFee(e.target.value)}
-                     required
-                     className="form-input"
-                     style={{ paddingLeft: '32px' }}
-                   />
-                 </div>
-                 {PRACTICE_AREA_FEES[profileSpeciality] && (
-                   <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: '4px' }}>
-                     Suggested: ₹{PRACTICE_AREA_FEES[profileSpeciality].suggested.toLocaleString('en-IN')}
-                   </p>
-                 )}
-               </div>
+              <div className="form-group">
+                <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  Consultation Fee (₹)
+                  {PRACTICE_AREA_FEES[profileSpeciality] && (
+                    <span style={{
+                      fontSize: '0.7rem', fontWeight: 600, padding: '1px 7px',
+                      background: 'var(--primary-glow)', color: 'var(--primary)',
+                      borderRadius: '20px', border: '1px solid var(--border-color-glow)',
+                      whiteSpace: 'nowrap'
+                    }}>
+                      ₹{PRACTICE_AREA_FEES[profileSpeciality].min.toLocaleString('en-IN')}
+                      –₹{PRACTICE_AREA_FEES[profileSpeciality].max.toLocaleString('en-IN')}
+                    </span>
+                  )}
+                </label>
+                <div style={{ position: 'relative' }}>
+                  <IndianRupee size={15} style={{ position: 'absolute', left: '12px', top: '13px', color: '#64748b' }} />
+                  <input
+                    type="number"
+                    min={PRACTICE_AREA_FEES[profileSpeciality]?.min ?? 500}
+                    value={profileFee}
+                    onChange={(e) => setProfileFee(e.target.value)}
+                    required
+                    className="form-input"
+                    style={{ paddingLeft: '32px' }}
+                  />
+                </div>
+                {PRACTICE_AREA_FEES[profileSpeciality] && (
+                  <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: '4px' }}>
+                    Suggested: ₹{PRACTICE_AREA_FEES[profileSpeciality].suggested.toLocaleString('en-IN')}
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* License details indicator */}
@@ -1000,7 +1000,7 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
       ) : activeTab === 'slots' ? (
         /* SLOTS PUBLICATION & SCHEDULE PAGE */
         <div style={{ display: 'grid', gridTemplateColumns: '0.9fr 1.1fr', gap: '32px', alignItems: 'start' }}>
-          
+
           {/* Slots Manager Column */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
             <div className="glass-panel" style={{ padding: '24px' }}>
@@ -1042,8 +1042,8 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
                   </select>
                 </div>
 
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   className="btn btn-primary"
                   style={{ width: '100%' }}
                   disabled={!user.isApproved}
@@ -1090,30 +1090,30 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
                   return <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>No {slotFilter} slots.</p>;
                 }
                 return (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '460px', overflowY: 'auto', paddingRight: '4px' }}>
-                  {filteredSlots.map(slot => (
-                    <div key={slot._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: 'rgba(15, 23, 42, 0.02)', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
-                      <div style={{ fontSize: '0.85rem' }}>
-                        <strong>{slot.date}</strong> @ {slot.startTime} - {slot.endTime}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '460px', overflowY: 'auto', paddingRight: '4px' }}>
+                    {filteredSlots.map(slot => (
+                      <div key={slot._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: 'rgba(15, 23, 42, 0.02)', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
+                        <div style={{ fontSize: '0.85rem' }}>
+                          <strong>{slot.date}</strong> @ {slot.startTime} - {slot.endTime}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          {slot.status === 'booked' ? (
+                            <span className="badge badge-success" style={{ fontSize: '0.65rem' }}>Booked</span>
+                          ) : (
+                            <>
+                              <span className="badge badge-primary" style={{ fontSize: '0.65rem' }}>Available</span>
+                              <button
+                                onClick={() => handleDeleteSlot(slot._id)}
+                                style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', display: 'flex' }}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        {slot.status === 'booked' ? (
-                          <span className="badge badge-success" style={{ fontSize: '0.65rem' }}>Booked</span>
-                        ) : (
-                          <>
-                            <span className="badge badge-primary" style={{ fontSize: '0.65rem' }}>Available</span>
-                            <button 
-                              onClick={() => handleDeleteSlot(slot._id)} 
-                              style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', display: 'flex' }}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
                 );
               })()}
             </div>
@@ -1209,134 +1209,134 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
       ) : (
         /* CONSULTATIONS / BOOKINGS PAGE */
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            <h3 style={{ fontSize: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', margin: 0 }}>Consultation Booking Requests</h3>
+          <h3 style={{ fontSize: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', margin: 0 }}>Consultation Booking Requests</h3>
 
-            {!loadingAppts && appointments.length > 0 && (
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                {[
-                  { key: 'all', label: 'All', count: appointments.length },
-                  { key: 'pending', label: 'Pending', count: appointments.filter(a => a.status === 'pending').length },
-                  { key: 'accepted', label: 'Accepted', count: appointments.filter(a => a.status === 'accepted').length },
-                  { key: 'completed', label: 'Completed', count: appointments.filter(a => a.status === 'completed').length },
-                  { key: 'cancelled', label: 'Cancelled / Rejected', count: appointments.filter(a => a.status === 'cancelled' || a.status === 'rejected').length }
-                ].map(cat => (
-                  <button
-                    key={cat.key}
-                    type="button"
-                    onClick={() => setBookingFilter(cat.key)}
-                    className={`btn ${bookingFilter === cat.key ? 'btn-primary' : 'btn-secondary'}`}
-                    style={{ padding: '6px 12px', fontSize: '0.8rem', borderRadius: '999px' }}
-                  >
-                    {cat.label} ({cat.count})
-                  </button>
-                ))}
-              </div>
-            )}
+          {!loadingAppts && appointments.length > 0 && (
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {[
+                { key: 'all', label: 'All', count: appointments.length },
+                { key: 'pending', label: 'Pending', count: appointments.filter(a => a.status === 'pending').length },
+                { key: 'accepted', label: 'Accepted', count: appointments.filter(a => a.status === 'accepted').length },
+                { key: 'completed', label: 'Completed', count: appointments.filter(a => a.status === 'completed').length },
+                { key: 'cancelled', label: 'Cancelled / Rejected', count: appointments.filter(a => a.status === 'cancelled' || a.status === 'rejected').length }
+              ].map(cat => (
+                <button
+                  key={cat.key}
+                  type="button"
+                  onClick={() => setBookingFilter(cat.key)}
+                  className={`btn ${bookingFilter === cat.key ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ padding: '6px 12px', fontSize: '0.8rem', borderRadius: '999px' }}
+                >
+                  {cat.label} ({cat.count})
+                </button>
+              ))}
+            </div>
+          )}
 
-            {loadingAppts ? (
-              <div style={{ textAlign: 'center', padding: '40px' }}>Loading queue...</div>
-            ) : appointments.length === 0 ? (
-              <div className="glass-panel" style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                <Clock size={32} style={{ color: '#64748b', marginBottom: '12px' }} />
-                <p>No active booking requests in queue.</p>
-              </div>
-            ) : (() => {
-              const getApptPriority = (a) => {
-                if (a.status === 'accepted' && a.paymentStatus === 'paid') return 0;
-                if (a.status === 'pending' || a.status === 'accepted') return 1;
-                if (a.status === 'completed') return 2;
-                return 3; // cancelled, rejected, others
-              };
-              const filteredAppointments = [...appointments]
-                .sort((a, b) => getApptPriority(a) - getApptPriority(b))
-                .filter(appt => {
-                  if (bookingFilter === 'all') return true;
-                  if (bookingFilter === 'cancelled') return appt.status === 'cancelled' || appt.status === 'rejected';
-                  return appt.status === bookingFilter;
-                });
-              if (filteredAppointments.length === 0) {
-                return (
-                  <div className="glass-panel" style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    <p style={{ margin: 0 }}>No {bookingFilter === 'cancelled' ? 'cancelled or rejected' : bookingFilter} bookings.</p>
+          {loadingAppts ? (
+            <div style={{ textAlign: 'center', padding: '40px' }}>Loading queue...</div>
+          ) : appointments.length === 0 ? (
+            <div className="glass-panel" style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
+              <Clock size={32} style={{ color: '#64748b', marginBottom: '12px' }} />
+              <p>No active booking requests in queue.</p>
+            </div>
+          ) : (() => {
+            const getApptPriority = (a) => {
+              if (a.status === 'accepted' && a.paymentStatus === 'paid') return 0;
+              if (a.status === 'pending' || a.status === 'accepted') return 1;
+              if (a.status === 'completed') return 2;
+              return 3; // cancelled, rejected, others
+            };
+            const filteredAppointments = [...appointments]
+              .sort((a, b) => getApptPriority(a) - getApptPriority(b))
+              .filter(appt => {
+                if (bookingFilter === 'all') return true;
+                if (bookingFilter === 'cancelled') return appt.status === 'cancelled' || appt.status === 'rejected';
+                return appt.status === bookingFilter;
+              });
+            if (filteredAppointments.length === 0) {
+              return (
+                <div className="glass-panel" style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <p style={{ margin: 0 }}>No {bookingFilter === 'cancelled' ? 'cancelled or rejected' : bookingFilter} bookings.</p>
+                </div>
+              );
+            }
+            return filteredAppointments.map(appt => (
+              <div key={appt._id} className="glass-panel" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px' }}>
+                  <div>
+                    <h4 style={{ fontSize: '1.1rem', margin: 0 }}>{appt.clientId?.name || 'Client'}</h4>
+                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{appt.clientId?.email}</p>
                   </div>
-                );
-              }
-              return filteredAppointments.map(appt => (
-                <div key={appt._id} className="glass-panel" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px' }}>
-                    <div>
-                      <h4 style={{ fontSize: '1.1rem', margin: 0 }}>{appt.clientId?.name || 'Client'}</h4>
-                      <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{appt.clientId?.email}</p>
+
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', marginBottom: '4px' }}>
+                      <span className="badge badge-primary">{appt.paymentStatus === 'paid' ? 'Paid' : 'Unpaid'}</span>
+                      <span className="badge badge-warning" style={{ textTransform: 'capitalize' }}>{appt.status}</span>
                     </div>
-
-                    <div style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', marginBottom: '4px' }}>
-                        <span className="badge badge-primary">{appt.paymentStatus === 'paid' ? 'Paid' : 'Unpaid'}</span>
-                        <span className="badge badge-warning" style={{ textTransform: 'capitalize' }}>{appt.status}</span>
-                      </div>
-                      <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{appt.date} @ {appt.startTime}</span>
-                    </div>
-                  </div>
-
-                  <div style={{ background: 'rgba(15, 23, 42, 0.02)', padding: '10px 14px', borderRadius: '6px', fontSize: '0.85rem' }}>
-                    <strong>Case Inquiry:</strong> {appt.caseDescription}
-                  </div>
-
-                  {/* Action buttons */}
-                  <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', borderTop: '1px solid var(--border-color)', paddingTop: '12px', marginTop: '4px' }}>
-                    {appt.status === 'pending' && (
-                      <>
-                        <button 
-                          onClick={() => handleUpdateStatus(appt._id, 'rejected')} 
-                          className="btn btn-secondary" 
-                          style={{ padding: '6px 12px', fontSize: '0.8rem', color: '#ef4444' }}
-                        >
-                          <X size={14} /> Reject
-                        </button>
-                        <button 
-                          onClick={() => handleUpdateStatus(appt._id, 'accepted')} 
-                          className="btn btn-primary" 
-                          style={{ padding: '6px 12px', fontSize: '0.8rem' }}
-                        >
-                          <Check size={14} /> Accept
-                        </button>
-                      </>
-                    )}
-
-                    {appt.status === 'accepted' && appt.paymentStatus === 'paid' && (
-                      <button 
-                        onClick={() => setActiveConsult(appt)} 
-                        className="btn btn-primary" 
-                        style={{ padding: '8px 16px', fontSize: '0.85rem' }}
-                      >
-                        <Clock size={14} />
-                        <span>Enter Consultation Panel</span>
-                      </button>
-                    )}
-
-                    {appt.status === 'completed' && (
-                      <span className="badge badge-success" style={{ padding: '6px 12px' }}>Consultation Finished</span>
-                    )}
-
-                    {(appt.status === 'cancelled' || appt.status === 'rejected') && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                        <span className="badge badge-danger" style={{ padding: '6px 12px' }}>
-                          {appt.status === 'rejected' ? 'Appointment Rejected' : 'Appointment Cancelled'}
-                        </span>
-                        <button
-                          onClick={() => handleDeleteAppointment(appt._id)}
-                          className="btn btn-secondary"
-                          style={{ padding: '6px 12px', fontSize: '0.8rem', color: '#ef4444', borderColor: 'rgba(239,68,68,0.25)', display: 'flex', alignItems: 'center', gap: '5px' }}
-                        >
-                          <Trash2 size={14} />
-                          <span>Delete</span>
-                        </button>
-                      </div>
-                    )}
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{appt.date} @ {appt.startTime}</span>
                   </div>
                 </div>
-              ));
-            })()}
+
+                <div style={{ background: 'rgba(15, 23, 42, 0.02)', padding: '10px 14px', borderRadius: '6px', fontSize: '0.85rem' }}>
+                  <strong>Case Inquiry:</strong> {appt.caseDescription}
+                </div>
+
+                {/* Action buttons */}
+                <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', borderTop: '1px solid var(--border-color)', paddingTop: '12px', marginTop: '4px' }}>
+                  {appt.status === 'pending' && (
+                    <>
+                      <button
+                        onClick={() => handleUpdateStatus(appt._id, 'rejected')}
+                        className="btn btn-secondary"
+                        style={{ padding: '6px 12px', fontSize: '0.8rem', color: '#ef4444' }}
+                      >
+                        <X size={14} /> Reject
+                      </button>
+                      <button
+                        onClick={() => handleUpdateStatus(appt._id, 'accepted')}
+                        className="btn btn-primary"
+                        style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+                      >
+                        <Check size={14} /> Accept
+                      </button>
+                    </>
+                  )}
+
+                  {appt.status === 'accepted' && appt.paymentStatus === 'paid' && (
+                    <button
+                      onClick={() => setActiveConsult(appt)}
+                      className="btn btn-primary"
+                      style={{ padding: '8px 16px', fontSize: '0.85rem' }}
+                    >
+                      <Clock size={14} />
+                      <span>Enter Consultation Panel</span>
+                    </button>
+                  )}
+
+                  {appt.status === 'completed' && (
+                    <span className="badge badge-success" style={{ padding: '6px 12px' }}>Consultation Finished</span>
+                  )}
+
+                  {(appt.status === 'cancelled' || appt.status === 'rejected') && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                      <span className="badge badge-danger" style={{ padding: '6px 12px' }}>
+                        {appt.status === 'rejected' ? 'Appointment Rejected' : 'Appointment Cancelled'}
+                      </span>
+                      <button
+                        onClick={() => handleDeleteAppointment(appt._id)}
+                        className="btn btn-secondary"
+                        style={{ padding: '6px 12px', fontSize: '0.8rem', color: '#ef4444', borderColor: 'rgba(239,68,68,0.25)', display: 'flex', alignItems: 'center', gap: '5px' }}
+                      >
+                        <Trash2 size={14} />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ));
+          })()}
         </div>
       )}
 
@@ -1349,7 +1349,7 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
           maxWidth="850px"
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', maxHeight: '78vh', overflowY: 'auto', paddingRight: '4px', boxSizing: 'border-box' }}>
-            
+
             {/* Severity Warning Alert Box */}
             {selectedClientReport.analysis?.requires_urgent_attention && (
               <div style={{ background: 'rgba(239, 68, 68, 0.07)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#ef4444', padding: '14px', borderRadius: '12px', display: 'flex', gap: '10px' }}>
@@ -1363,17 +1363,17 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
 
             {/* Navigation Tabs */}
             <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
-              <button 
+              <button
                 type="button"
-                onClick={() => setReportDetailTab('insights')} 
+                onClick={() => setReportDetailTab('insights')}
                 className={`btn ${reportDetailTab === 'insights' ? 'btn-primary' : 'btn-secondary'}`}
                 style={{ padding: '6px 14px', fontSize: '0.8rem', borderRadius: '8px' }}
               >
                 AI Insights & Summary
               </button>
-              <button 
+              <button
                 type="button"
-                onClick={() => setReportDetailTab('findings')} 
+                onClick={() => setReportDetailTab('findings')}
                 className={`btn ${reportDetailTab === 'findings' ? 'btn-primary' : 'btn-secondary'}`}
                 style={{ padding: '6px 14px', fontSize: '0.8rem', borderRadius: '8px' }}
               >
@@ -1413,13 +1413,13 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 {selectedClientReport.analysis?.key_issues?.length > 0 ? (
                   selectedClientReport.analysis.key_issues.map((f, idx) => (
-                    <div 
-                      key={idx} 
-                      style={{ 
-                        background: 'rgba(245, 158, 11, 0.03)', 
-                        border: '1px solid rgba(245, 158, 11, 0.15)', 
-                        borderLeft: '4px solid #f59e0b', 
-                        padding: '12px', 
+                    <div
+                      key={idx}
+                      style={{
+                        background: 'rgba(245, 158, 11, 0.03)',
+                        border: '1px solid rgba(245, 158, 11, 0.15)',
+                        borderLeft: '4px solid #f59e0b',
+                        padding: '12px',
                         borderRadius: '8px',
                         display: 'grid',
                         gridTemplateColumns: '1.5fr 1fr 1fr 2fr',
@@ -1454,20 +1454,20 @@ export default function LawyerDashboard({ API_URL, subRoute = '', params = {} })
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border-color)', paddingTop: '14px', marginTop: '6px' }}>
               <div>
                 {selectedClientReport.fileUrl && (
-                  <a 
-                    href={selectedClientReport.fileUrl} 
-                    target="_blank" 
-                    rel="noreferrer" 
-                    className="btn btn-secondary" 
+                  <a
+                    href={selectedClientReport.fileUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-secondary"
                     style={{ padding: '6px 14px', fontSize: '0.8rem' }}
                   >
                     Download Original PDF
                   </a>
                 )}
               </div>
-              <button 
+              <button
                 type="button"
-                onClick={() => setSelectedClientReport(null)} 
+                onClick={() => setSelectedClientReport(null)}
                 className="btn btn-primary"
               >
                 Close Review

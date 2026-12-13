@@ -5,7 +5,7 @@ import { updateHashRoute } from '../utils/urlState';
 
 export default function AdminDashboard({ API_URL, subRoute = '', params = {} }) {
   const { token } = useAuth();
-  
+
   // Pending Lawyers
   const [lawyers, setLawyers] = useState([]);
   const [loadingLawyers, setLoadingLawyers] = useState(false);
@@ -231,7 +231,7 @@ export default function AdminDashboard({ API_URL, subRoute = '', params = {} }) 
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }} className="animate-fade-in">
-      
+
       {/* Title */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         <div>
@@ -369,25 +369,25 @@ export default function AdminDashboard({ API_URL, subRoute = '', params = {} }) 
 
                   <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
                     {doc.isApproved ? (
-                      <button 
-                        onClick={() => handleApproveLawyer(doc._id, false)} 
-                        className="btn btn-secondary" 
+                      <button
+                        onClick={() => handleApproveLawyer(doc._id, false)}
+                        className="btn btn-secondary"
                         style={{ flex: 1, padding: '8px', fontSize: '0.8rem', color: '#ef4444' }}
                       >
                         Disable / Revoke Approval
                       </button>
                     ) : (
                       <>
-                        <button 
-                          onClick={() => handleApproveLawyer(doc._id, false)} 
-                          className="btn btn-secondary" 
+                        <button
+                          onClick={() => handleApproveLawyer(doc._id, false)}
+                          className="btn btn-secondary"
                           style={{ flex: 1, padding: '8px', fontSize: '0.8rem', color: '#ef4444' }}
                         >
                           Reject License
                         </button>
-                        <button 
-                          onClick={() => handleApproveLawyer(doc._id, true)} 
-                          className="btn btn-primary" 
+                        <button
+                          onClick={() => handleApproveLawyer(doc._id, true)}
+                          className="btn btn-primary"
                           style={{ flex: 1, padding: '8px', fontSize: '0.8rem' }}
                         >
                           Approve Profile
